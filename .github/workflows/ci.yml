@@ -37,6 +37,19 @@ jobs:
         run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
       - name: Tests d'isolation multi-tenant
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Vérifier la mise à niveau depuis la migration historique 0001
+        env:
+          DATABASE_URL_UPGRADE: postgres://postgres:postgres@localhost:5432/eden_upgrade
+        run: |
+          createdb -h localhost -U postgres eden_upgrade
+          psql "$DATABASE_URL_UPGRADE" -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+          git fetch origin main --depth=1
+          git show FETCH_HEAD:infrastructure/migrations/0001_init.sql > "$RUNNER_TEMP/0001_legacy.sql"
+          # Simule une base existante ayant appliqué 0001 avant les correctifs.
+          psql "$DATABASE_URL_UPGRADE" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/0001_legacy.sql"
+          DATABASE_URL="$DATABASE_URL_UPGRADE" bash scripts/migrate.sh
+          psql "$DATABASE_URL_UPGRADE" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
       - name: Vérifier le verrou concurrent du runner
         shell: bash
         run: |
