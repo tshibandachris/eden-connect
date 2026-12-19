@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import test, { before, after } from 'node:test';
+import test, { before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -51,6 +51,7 @@ async function call(method, path, token, body) {
   return { status: response.status, data };
 }
 
+describe('Eden Connect API integration', () => {
 before({ timeout: 60_000 }, async () => {
   console.log('integration: before started');
   if (!process.env.DATABASE_URL || !process.env.TEST_ADMIN_DATABASE_URL) {
@@ -226,4 +227,5 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   const rejectedAudience = await call('GET', '/v1/tenants', wrongAudience);
   assert.equal(rejectedAudience.status, 401);
+});
 });
