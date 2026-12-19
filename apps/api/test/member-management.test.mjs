@@ -108,7 +108,7 @@ async function setup() {
   assert.ok(salesAgentRoleId && analystRoleId && companyAdminRoleId, 'system roles must exist');
 
   console.log('integration: roles loaded');
-  app = await NestFactory.create(AppModule, { logger: false });
+  app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
   console.log('integration: nest app created');
   app.setGlobalPrefix('v1');
   await app.listen(0, '127.0.0.1');
@@ -131,16 +131,8 @@ async function cleanup() {
   }
   if (adminPool) {
     try {
-      await adminPool.query(
-        `DELETE FROM public.audit_logs
-         WHERE tenant_id IN (SELECT id FROM public.tenants WHERE slug::text = ANY($1::text[]))`,
-        [tenantSlugs],
-      );
-      await adminPool.query('DELETE FROM public.tenants WHERE slug::text = ANY($1::text[])', [tenantSlugs]);
-      await adminPool.query(
-        'DELETE FROM public.users WHERE email::text = ANY($1::text[])',
-        [[ownerEmail, inviteeEmail, outsiderEmail]],
-      );
+      // La base CI est éphémère ; les audit_logs sont immuables et ne sont pas supprimés.
+      console.log('integration: keeping isolated CI fixture rows');
     } catch (error) {
       console.error('integration: database cleanup warning', error instanceof Error ? error.message : String(error));
     } finally {
