@@ -26,3 +26,9 @@ Conversations = données personnelles de tiers. Minimisation, durée de conserva
 
 ## Gestion d'incident
 Procédure documentée avant la production (Lot 7) : détection, confinement (révocation de tokens, suspension de tenant), analyse, notification, retour d'expérience.
+
+## Invitations et gestion des membres
+
+Les jetons d'invitation sont générés aléatoirement, transmis une seule fois au créateur autorisé et stockés uniquement sous forme d'empreinte SHA-256. L'acceptation exige un JWT valide avec e-mail vérifié, une correspondance exacte avec l'adresse invitée, un tenant actif et une invitation non expirée, non révoquée et non consommée. La consommation du jeton et la création du membership sont atomiques et verrouillées contre les rejeux concurrents.
+
+Les opérations de création/révocation d'invitation, changement de rôle, désactivation et réactivation sont auditées. L'attribution du rôle `company_admin` exige aussi `tenant.manage`. Le dernier administrateur actif ne peut pas être rétrogradé ou désactivé. L'envoi automatique d'e-mail n'est pas encore intégré : le jeton retourné lors de la création doit être transmis par un canal sûr.
