@@ -14,7 +14,7 @@ cat > "$tmp" <<'SQL'
 \set ON_ERROR_STOP on
 -- Verrou de session conservé pendant toute l'application des migrations.
 SELECT pg_advisory_lock(1162104142, 1);
-SET search_path = pg_catalog, public;
+SET search_path = public, pg_catalog;
 CREATE TABLE IF NOT EXISTS public.schema_migrations (
   version text PRIMARY KEY,
   applied_at timestamptz NOT NULL DEFAULT now()
