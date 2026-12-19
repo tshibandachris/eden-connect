@@ -27,7 +27,7 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 | propriétaire / `eden_migrator` | migrations | jamais utilisé à l'exécution |
 | `eden_app` | API | NOBYPASSRLS, contexte tenant obligatoire |
 | `eden_worker` | workers | NOBYPASSRLS ; lit `webhook_events` de **tous** les tenants (exposition assumée, à surveiller), puis pose le contexte du tenant résolu |
-| `eden_ingest` | réception des webhooks | INSERT seul sur `webhook_events` + `resolve_channel()` ; aucun accès métier |
+| `eden_ingest` | réception des webhooks | INSERT limité à `provider`, `external_event_id`, `payload` ; `tenant_id` et `channel_id` restent NULL ; aucun accès métier ni droit de résolution |
 | `eden_resolver` | propriétaire de `resolve_channel()` | SELECT sur 5 colonnes de `channels` via une politique dédiée ; la RLS forcée s'applique aussi au propriétaire d'une fonction `SECURITY DEFINER` |
 
 ## Limites connues du schéma initial (à traiter dans les lots indiqués)

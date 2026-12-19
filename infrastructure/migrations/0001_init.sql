@@ -122,10 +122,16 @@ CREATE TABLE memberships (
 -- Un membre ne peut recevoir qu'un rôle système ou un rôle de SON tenant
 -- (la FK simple vers roles(id) ne peut pas l'exprimer : les rôles système ont tenant_id NULL).
 CREATE OR REPLACE FUNCTION app.check_membership_role() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $
 DECLARE r_tenant uuid; r_found boolean;
 BEGIN
-  SELECT true, tenant_id INTO r_found, r_tenant FROM roles WHERE id = NEW.role_id;
+  -- Qualification explicite : une table temporaire "roles" ne peut pas usurper
+  -- la table de référence, même si pg_temp est présent dans le search_path.
+  SELECT true, tenant_id INTO r_found, r_tenant
+  FROM public.roles
+  WHERE id = NEW.role_id;
   IF r_found IS NOT TRUE THEN
     RAISE EXCEPTION 'role % inconnu ou inaccessible', NEW.role_id USING ERRCODE = 'foreign_key_violation';
   END IF;
@@ -133,7 +139,7 @@ BEGIN
     RAISE EXCEPTION 'role % appartient a un autre tenant', NEW.role_id USING ERRCODE = 'foreign_key_violation';
   END IF;
   RETURN NEW;
-END $$;
+END $;
 CREATE TRIGGER memberships_role_check BEFORE INSERT OR UPDATE OF role_id, tenant_id ON memberships
   FOR EACH ROW EXECUTE FUNCTION app.check_membership_role();
 
@@ -206,7 +212,7 @@ GRANT CREATE ON SCHEMA app TO eden_resolver;   -- requis par ALTER ... OWNER TO,
 ALTER FUNCTION app.resolve_channel(channel_provider, text) OWNER TO eden_resolver;
 REVOKE CREATE ON SCHEMA app FROM eden_resolver;
 REVOKE ALL ON FUNCTION app.resolve_channel(channel_provider, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.resolve_channel(channel_provider, text) TO eden_worker, eden_ingest;
+GRANT EXECUTE ON FUNCTION app.resolve_channel(channel_provider, text) TO eden_worker;
 
 -- Événements reçus : idempotence via (provider, external_event_id).
 -- Seuls les événements à signature VALIDE sont persistés (sinon un tiers pourrait réserver un identifiant).
@@ -635,11 +641,20 @@ GRANT SELECT ON permissions, plans TO eden_app, eden_worker;
 -- webhook_events : réception (ingest) avant résolution du tenant
 ALTER TABLE webhook_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_events FORCE ROW LEVEL SECURITY;
-CREATE POLICY we_ingest ON webhook_events FOR INSERT TO eden_ingest WITH CHECK (true);
+CREATE POLICY we_ingest ON webhook_events FOR INSERT TO eden_ingest
+  WITH CHECK (
+    tenant_id IS NULL
+    AND channel_id IS NULL
+    AND status = 'received'
+    AND attempts = 0
+    AND last_error IS NULL
+    AND processed_at IS NULL
+  );
 CREATE POLICY we_worker ON webhook_events FOR ALL TO eden_worker USING (true) WITH CHECK (true);
 CREATE POLICY we_tenant_read ON webhook_events FOR SELECT TO eden_app
   USING (tenant_id = app.current_tenant_id());
-GRANT INSERT ON webhook_events TO eden_ingest;
+REVOKE INSERT ON webhook_events FROM eden_ingest;
+GRANT INSERT (provider, external_event_id, payload) ON webhook_events TO eden_ingest;
 GRANT SELECT, UPDATE ON webhook_events TO eden_worker;
 GRANT SELECT ON webhook_events TO eden_app;
 

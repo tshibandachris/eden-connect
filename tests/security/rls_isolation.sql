@@ -15,7 +15,9 @@ INSERT INTO contacts (id, tenant_id, display_name, phone_e164) VALUES
 INSERT INTO contact_identities (id, tenant_id, contact_id, channel_id, external_id) VALUES
   ('aaaaaaaa-3000-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','aaaaaaaa-2000-0000-0000-000000000001','aaaaaaaa-1000-0000-0000-000000000001','wa_a'),
   ('bbbbbbbb-3000-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','bbbbbbbb-2000-0000-0000-000000000002','bbbbbbbb-1000-0000-0000-000000000002','wa_b');
-INSERT INTO users (id, auth_subject, email) VALUES ('cccccccc-0000-0000-0000-000000000001','sub-1','agent@example.com');
+INSERT INTO users (id, auth_subject, email) VALUES
+  ('cccccccc-0000-0000-0000-000000000001','sub-1','agent@example.com'),
+  ('cccccccc-0000-0000-0000-000000000002','sub-2','agent2@example.com');
 INSERT INTO roles (id, tenant_id, code, name) VALUES
   ('bbbbbbbb-9000-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','custom_b','Rôle perso B');
 
@@ -88,14 +90,16 @@ END $$;
 
 -- T8 : résolution du tenant d'un webhook depuis le canal enregistré
 RESET ROLE;
-SET LOCAL ROLE eden_ingest;
-DO $$ DECLARE t uuid; BEGIN
+SET LOCAL ROLE eden_worker;
+DO $ DECLARE t uuid; BEGIN
   SELECT tenant_id INTO t FROM app.resolve_channel('whatsapp','PHONE_A');
   IF t IS DISTINCT FROM 'aaaaaaaa-0000-0000-0000-000000000001'::uuid THEN RAISE EXCEPTION 'T8 FAIL: mauvaise résolution'; END IF;
   IF EXISTS (SELECT 1 FROM app.resolve_channel('whatsapp','INCONNU')) THEN RAISE EXCEPTION 'T8 FAIL: canal inconnu résolu'; END IF;
 END $$;
 
 -- T9 : idempotence des webhooks (même événement reçu deux fois)
+RESET ROLE;
+SET LOCAL ROLE eden_ingest;
 INSERT INTO webhook_events (provider, external_event_id, payload)
 VALUES ('whatsapp','evt-1', '{}');
 DO $$ BEGIN
@@ -141,6 +145,45 @@ DO $$ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
+RESET ROLE;
+
+-- T12 : une table temporaire "roles" ne peut pas usurper public.roles.
+SET LOCAL ROLE eden_app;
+SELECT set_config('app.tenant_id','aaaaaaaa-0000-0000-0000-000000000001', true);
+CREATE TEMP TABLE roles (id uuid, tenant_id uuid);
+INSERT INTO pg_temp.roles (id, tenant_id)
+VALUES ('bbbbbbbb-9000-0000-0000-000000000002', NULL);
+DO $ BEGIN
+  BEGIN
+    INSERT INTO memberships (tenant_id, user_id, role_id)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001',
+            'cccccccc-0000-0000-0000-000000000002',
+            'bbbbbbbb-9000-0000-0000-000000000002');
+    RAISE EXCEPTION 'T12 FAIL: table temporaire roles a usurpé la table de référence';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+END $;
+RESET ROLE;
+
+-- T13 : eden_ingest ne peut pas renseigner tenant_id.
+SET LOCAL ROLE eden_ingest;
+DO $ BEGIN
+  BEGIN
+    INSERT INTO webhook_events (tenant_id, provider, external_event_id, payload)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','whatsapp','evt-forged','{}');
+    RAISE EXCEPTION 'T13 FAIL: eden_ingest peut imposer tenant_id';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $;
+
+-- T14 : eden_ingest ne peut pas résoudre les canaux.
+DO $ BEGIN
+  BEGIN
+    PERFORM * FROM app.resolve_channel('whatsapp','PHONE_A');
+    RAISE EXCEPTION 'T14 FAIL: eden_ingest peut résoudre un canal';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $;
 RESET ROLE;
 \echo 'RLS isolation: TOUS LES TESTS PASSENT'
 ROLLBACK;
