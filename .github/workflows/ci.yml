@@ -59,6 +59,10 @@ jobs:
             -c "ALTER DATABASE eden_upgrade OWNER TO eden_migrator" \
             -c "ALTER SCHEMA app OWNER TO eden_migrator" \
             -c "ALTER TABLE public.schema_migrations OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.users OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.tenants OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.roles OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.audit_logs OWNER TO eden_migrator" \
             -c "ALTER TABLE public.memberships OWNER TO eden_migrator" \
             -c "ALTER TABLE public.webhook_events OWNER TO eden_migrator" \
             -c "ALTER TABLE public.channels OWNER TO eden_migrator" \
