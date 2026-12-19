@@ -122,8 +122,12 @@ async function cleanup() {
   console.log('integration: cleanup started');
   if (app) {
     app.getHttpServer().closeAllConnections?.();
-    await withTimeout(app.close(), 'app.close', 10_000);
-    console.log('integration: app closed');
+    try {
+      await withTimeout(app.close(), 'app.close', 10_000);
+      console.log('integration: app closed');
+    } catch (error) {
+      console.error('integration: app close warning', error instanceof Error ? error.message : String(error));
+    }
   }
   if (adminPool) {
     try {
@@ -137,15 +141,25 @@ async function cleanup() {
         'DELETE FROM public.users WHERE email::text = ANY($1::text[])',
         [[ownerEmail, inviteeEmail, outsiderEmail]],
       );
+    } catch (error) {
+      console.error('integration: database cleanup warning', error instanceof Error ? error.message : String(error));
     } finally {
-      await withTimeout(adminPool.end(), 'adminPool.end', 10_000);
-      console.log('integration: admin pool closed');
+      try {
+        await withTimeout(adminPool.end(), 'adminPool.end', 10_000);
+        console.log('integration: admin pool closed');
+      } catch (error) {
+        console.error('integration: admin pool close warning', error instanceof Error ? error.message : String(error));
+      }
     }
   }
   if (server) {
     server.closeAllConnections?.();
-    await withTimeout(new Promise((resolve) => server.close(resolve)), 'jwks server close', 10_000);
-    console.log('integration: jwks server closed');
+    try {
+      await withTimeout(new Promise((resolve) => server.close(resolve)), 'jwks server close', 10_000);
+      console.log('integration: jwks server closed');
+    } catch (error) {
+      console.error('integration: jwks close warning', error instanceof Error ? error.message : String(error));
+    }
   }
 }
 
