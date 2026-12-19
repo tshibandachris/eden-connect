@@ -12,7 +12,7 @@ bash scripts/migrate.sh                    # applique infrastructure/migrations/
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
 ```
 
-## API NestJS (première tranche Lot 1)\n\n```bash\ncd apps/api\ncp .env.example .env  # renseigner les valeurs locales ; ne jamais committer .env\nnpm install\nnpm run build\nnpm start\n```\n\nRoutes protégées : `GET /v1/auth/me` synchronise l'identité OIDC vérifiée ; `GET /v1/tenants` liste les adhésions actives ; `POST /v1/tenants` crée le premier tenant et son adhésion administrateur ; `POST /v1/tenants/:tenantId/select` sélectionne un tenant après validation de l'adhésion active. L'API utilise le rôle PostgreSQL `eden_api` et passe explicitement à `eden_app` dans chaque transaction.\n\n## Documentation
+## API NestJS (première tranche Lot 1)\n\n```bash\ncd apps/api\ncp .env.example .env  # renseigner les valeurs locales ; ne jamais committer .env\nnpm install\nnpm run build\nnpm start\n```\n\nRoutes protégées : `GET /v1/auth/me` synchronise l'identité OIDC vérifiée ; `GET /v1/tenants` liste les adhésions actives ; `POST /v1/tenants` crée le premier tenant et son adhésion administrateur ; `POST /v1/tenants/:tenantId/select` valide le tenant actif ; `GET /v1/tenants/:tenantId/permissions` calcule les permissions effectives. Le client doit transmettre le tenant choisi à chaque requête métier ; le serveur revalide l'adhésion et pose le contexte avec `SET LOCAL` dans la transaction. L'API utilise le rôle PostgreSQL `eden_api` et passe explicitement à `eden_app` dans chaque transaction.\n\n## Documentation
 
 | Document | Contenu |
 |---|---|
