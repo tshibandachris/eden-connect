@@ -14,7 +14,7 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 9. `memberships.role_id` : rôle système ou rôle du même tenant, garanti par le déclencheur `memberships_role_check` (une FK composite est impossible car les rôles système ont `tenant_id` NULL).
 10. Les migrations s'exécutent avec un propriétaire **non-superuser** (la CI le vérifie) ; les données de référence sont insérées avant l'activation de la RLS.
 
-## Tables (migration 0001)
+## Migrations\n- `0001_init.sql` : schéma initial.\n- `0002_lot0_security_hardening.sql` : correctifs rétrocompatibles pour les bases ayant déjà enregistré `0001_init` (trigger d'appartenance, ingestion limitée, rôle resolver dédié, suppression des événements historiquement non signés).\n- Une base existante doit exécuter `0002` avec le propriétaire des objets historiques ou un administrateur DB ; vérifier les droits et sauvegarder avant application.\n\n## Tables (migration 0001)
 - **Identité :** `tenants`, `users`, `memberships`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
 - **Canaux :** `channels`, `channel_credentials`, `channel_webhooks`, `webhook_events`
 - **Messagerie :** `contacts`, `contact_identities`, `contact_notes`, `conversations`, `conversation_assignments`, `messages`, `message_attachments`, `outbox_events`
@@ -28,7 +28,7 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 | `eden_app` | API | NOBYPASSRLS, contexte tenant obligatoire |
 | `eden_worker` | workers | NOBYPASSRLS ; lit `webhook_events` de **tous** les tenants (exposition assumée, à surveiller), puis pose le contexte du tenant résolu |
 | `eden_ingest` | réception des webhooks | INSERT limité à `provider`, `external_event_id`, `payload` ; `tenant_id` et `channel_id` restent NULL ; aucun accès métier ni droit de résolution |
-| `eden_resolver` | propriétaire de `resolve_channel()` | SELECT sur 5 colonnes de `channels` via une politique dédiée ; la RLS forcée s'applique aussi au propriétaire d'une fonction `SECURITY DEFINER` |
+| `eden_resolver` | propriétaire de `resolve_channel()` | NOLOGIN/NOBYPASSRLS ; SELECT sur 5 colonnes de `channels` via une politique dédiée ; seul `eden_worker` exécute la fonction ; la RLS forcée s'applique aussi au propriétaire `SECURITY DEFINER` |
 
 ## Limites connues du schéma initial (à traiter dans les lots indiqués)
 - Partitionnement de `messages` / `webhook_events` : à évaluer selon la volumétrie (Lot 3+).
