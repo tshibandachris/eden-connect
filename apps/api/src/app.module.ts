@@ -317,6 +317,9 @@ class MemberController {
         [roleId],
       );
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
+      if (role.rows[0].code === 'company_admin') {
+        await this.db.requirePermission(client, userId, 'tenant.manage');
+      }
       const existing = await client.query<{ status: string }>(`
         SELECT m.status FROM public.memberships m
         JOIN public.users u ON u.id = m.user_id
@@ -412,6 +415,9 @@ class MemberController {
         [roleId],
       );
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
+      if (role.rows[0].code === 'company_admin') {
+        await this.db.requirePermission(client, userId, 'tenant.manage');
+      }
       if (role.rows[0].code !== 'company_admin') {
         await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
       }
