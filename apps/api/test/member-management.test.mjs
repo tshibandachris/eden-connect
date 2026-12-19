@@ -51,12 +51,14 @@ async function call(method, path, token, body) {
   return { status: response.status, data };
 }
 
-before(async () => {
+before({ timeout: 60_000 }, async () => {
+  console.log('integration: before started');
   if (!process.env.DATABASE_URL || !process.env.TEST_ADMIN_DATABASE_URL) {
     throw new Error('DATABASE_URL and TEST_ADMIN_DATABASE_URL are required');
   }
 
   const { publicKey, privateKey: signingKey } = await generateKeyPair('ES256');
+  console.log('integration: signing keys ready');
   privateKey = signingKey;
   const jwk = await exportJWK(publicKey);
   const jwks = { keys: [{ ...jwk, kid: 'eden-it-key', alg: 'ES256', use: 'sig' }] };
@@ -71,6 +73,7 @@ before(async () => {
     res.end();
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  console.log('integration: jwks server ready');
   const jwksAddress = server.address();
   if (!jwksAddress || typeof jwksAddress === 'string') throw new Error('JWKS server did not bind');
   issuer = `http://127.0.0.1:${jwksAddress.port}/issuer`;
@@ -81,6 +84,7 @@ before(async () => {
   process.env.OIDC_JWKS_URI = `http://127.0.0.1:${jwksAddress.port}/jwks`;
 
   adminPool = new Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL });
+  console.log('integration: database pools ready');
   const roles = await adminPool.query(
     `SELECT code, id FROM public.roles WHERE tenant_id IS NULL AND code = ANY($1::text[])`,
     [['sales_agent', 'analyst', 'company_admin']],
@@ -91,9 +95,12 @@ before(async () => {
   companyAdminRoleId = roleMap.get('company_admin');
   assert.ok(salesAgentRoleId && analystRoleId && companyAdminRoleId, 'system roles must exist');
 
+  console.log('integration: roles loaded');
   app = await NestFactory.create(AppModule, { logger: false });
+  console.log('integration: nest app created');
   app.setGlobalPrefix('v1');
   await app.listen(0, '127.0.0.1');
+  console.log('integration: api listening');
   const address = app.getHttpServer().address();
   if (!address || typeof address === 'string') throw new Error('API server did not bind');
   baseUrl = `http://127.0.0.1:${address.port}`;
