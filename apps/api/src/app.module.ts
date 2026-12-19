@@ -207,7 +207,7 @@ class TenantController {
   permissions(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
     if (!req.user) throw new UnauthorizedException();
     if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
-    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+    return this.db.withTenant(req.user, tenantId, async (client) => {
       const result = await client.query<{ code: string }>(`
         SELECT p.code
         FROM public.permissions p
@@ -238,9 +238,6 @@ class TenantController {
         )
         ORDER BY p.code
       `);
-      await this.db.requirePermission(client, userId, 'tenant.manage').catch((error) => {
-        if (!(error instanceof ForbiddenException)) throw error;
-      });
       return { tenantId, permissions: result.rows.map((row) => row.code) };
     });
   }
@@ -315,8 +312,8 @@ class MemberController {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest();
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
-      const role = await client.query<{ id: string }>(
-        'SELECT id FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
+      const role = await client.query<{ id: string; code: string }>(
+        'SELECT id, code FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
         [roleId],
       );
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
@@ -415,7 +412,9 @@ class MemberController {
         [roleId],
       );
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
-      await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
+      if (role.rows[0].code !== 'company_admin') {
+        await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
+      }
       const result = await client.query<{ role_id: string }>(`
         UPDATE public.memberships SET role_id = $1
         WHERE id = $2 AND tenant_id = app.current_tenant_id() AND status = 'active'
