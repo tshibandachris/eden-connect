@@ -1,5 +1,5 @@
 import {
-  CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body,
+  BadRequestException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body,
   ServiceUnavailableException, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
@@ -121,7 +121,7 @@ class TenantController {
   create(@Req() req: AuthRequest, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      throw new UnauthorizedException('Invalid tenant payload');
+      throw new BadRequestException('Invalid tenant payload');
     }
     const input = body as Record<string, unknown>;
     const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -130,7 +130,7 @@ class TenantController {
     if (name.length < 2 || name.length > 120 ||
         !/^[a-z0-9]([a-z0-9-]{1,46}[a-z0-9])?$/.test(slug) ||
         (currency !== 'USD' && currency !== 'CDF')) {
-      throw new UnauthorizedException('Invalid tenant fields');
+      throw new BadRequestException('Invalid tenant fields');
     }
     return this.db.withIdentity(req.user, async (client) => {
       const result = await client.query<{ tenant_id: string; membership_id: string }>(
