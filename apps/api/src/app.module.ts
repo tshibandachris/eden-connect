@@ -1,5 +1,5 @@
 import {
-  BadRequestException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body, Param,
+  BadRequestException, ConflictException, ForbiddenException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body, Param,
   ServiceUnavailableException, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
@@ -95,8 +95,23 @@ class DatabaseService {
       return value;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
+      const code = (error as { code?: string })?.code;
+      if (code === '23505') throw new ConflictException('Resource already exists');
+      if (code === '42501') throw new ForbiddenException('Access denied');
+      if (code === '22023') throw new BadRequestException('Invalid request');
       throw error;
     } finally { client.release(); }
+  }
+
+  async withTenant<T>(
+    user: AuthenticatedUser,
+    tenantId: string,
+    work: (client: PoolClient, id: string) => Promise<T>,
+  ): Promise<T> {
+    return this.withIdentity(user, async (client, id) => {
+      await client.query('SELECT app.set_tenant_context($1)', [tenantId]);
+      return work(client, id);
+    });
   }
 }
 
@@ -128,19 +143,60 @@ class TenantController {
     });
   }
 
+  @Get(':tenantId/permissions')
+  permissions(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
+      throw new BadRequestException('Invalid tenant ID');
+    }
+    return this.db.withTenant(req.user, tenantId, async (client) => {
+      const result = await client.query<{ code: string }>(`
+        SELECT p.code
+        FROM public.permissions p
+        WHERE (
+          EXISTS (
+            SELECT 1
+            FROM public.memberships m
+            JOIN public.role_permissions rp ON rp.role_id = m.role_id
+            WHERE m.tenant_id = app.current_tenant_id()
+              AND m.user_id = app.current_user_id()
+              AND m.status = 'active'
+              AND rp.permission_code = p.code
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM public.memberships m
+            JOIN public.membership_permission_overrides o
+              ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+            WHERE m.tenant_id = app.current_tenant_id()
+              AND m.user_id = app.current_user_id()
+              AND m.status = 'active'
+              AND o.permission_code = p.code AND o.effect = 'grant'
+          )
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.memberships m
+          JOIN public.membership_permission_overrides o
+            ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+          WHERE m.tenant_id = app.current_tenant_id()
+            AND m.user_id = app.current_user_id()
+            AND m.status = 'active'
+            AND o.permission_code = p.code AND o.effect = 'deny'
+        )
+        ORDER BY p.code
+      `);
+      return { tenantId, permissions: result.rows.map((row) => row.code) };
+    });
+  }
+
   @Post(':tenantId/select')
   select(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
     if (!req.user) throw new UnauthorizedException();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
       throw new BadRequestException('Invalid tenant ID');
     }
-    return this.db.withIdentity(req.user, async (client) => {
-      const result = await client.query<{ tenant_id: string }>(
-        'SELECT app.set_tenant_context($1) AS tenant_id',
-        [tenantId],
-      );
-      return { selectedTenantId: result.rows[0].tenant_id };
-    });
+    return this.db.withTenant(req.user, tenantId, async () => ({ selectedTenantId: tenantId }));
   }
 
   @Post()
