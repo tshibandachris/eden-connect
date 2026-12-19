@@ -204,5 +204,54 @@ DO $t14$ BEGIN
   END;
 END $t14$;
 RESET ROLE;
+
+-- T16 : les rôles techniques sont non-login et ne contournent jamais la RLS.
+DO $t16$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+    WHERE rolname IN ('eden_app','eden_worker','eden_ingest','eden_resolver')
+      AND (rolcanlogin OR rolbypassrls)
+  ) THEN RAISE EXCEPTION 'T16 FAIL: attribut LOGIN/BYPASSRLS'; END IF;
+  IF (SELECT count(*) FROM pg_catalog.pg_roles
+      WHERE rolname IN ('eden_app','eden_worker','eden_ingest','eden_resolver')) <> 4
+  THEN RAISE EXCEPTION 'T16 FAIL: rôle technique manquant'; END IF;
+END $t16$;
+
+-- T17 : propriétaire et privilèges minimaux de resolve_channel().
+DO $t17$ DECLARE fn_oid oid; BEGIN
+  SELECT p.oid INTO fn_oid FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'app' AND p.proname = 'resolve_channel';
+  IF fn_oid IS NULL OR pg_catalog.pg_get_userbyid(
+    (SELECT proowner FROM pg_catalog.pg_proc WHERE oid = fn_oid)
+  ) <> 'eden_resolver' THEN
+    RAISE EXCEPTION 'T17 FAIL: propriétaire SECURITY DEFINER incorrect';
+  END IF;
+  IF has_function_privilege('eden_app', fn_oid, 'EXECUTE')
+     OR has_function_privilege('eden_ingest', fn_oid, 'EXECUTE')
+     OR NOT has_function_privilege('eden_worker', fn_oid, 'EXECUTE') THEN
+    RAISE EXCEPTION 'T17 FAIL: privilèges EXECUTE incorrects';
+  END IF;
+  IF NOT has_column_privilege('eden_resolver','public.channels','id','SELECT')
+     OR NOT has_column_privilege('eden_resolver','public.channels','status','SELECT')
+     OR has_column_privilege('eden_resolver','public.channels','display_name','SELECT') THEN
+    RAISE EXCEPTION 'T17 FAIL: privilèges de colonnes du resolver incorrects';
+  END IF;
+END $t17$;
+
+-- T18 : l'ingestion ne peut pas écrire les colonnes de routage ou d'état.
+DO $t18$ BEGIN
+  IF has_column_privilege('eden_ingest','public.webhook_events','tenant_id','INSERT')
+     OR has_column_privilege('eden_ingest','public.webhook_events','channel_id','INSERT')
+     OR has_column_privilege('eden_ingest','public.webhook_events','status','INSERT')
+     OR NOT has_column_privilege('eden_ingest','public.webhook_events','payload','INSERT') THEN
+    RAISE EXCEPTION 'T18 FAIL: privilèges de colonnes webhook incorrects';
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='webhook_events' AND column_name='signature_valid') THEN
+    RAISE EXCEPTION 'T18 FAIL: signature_valid encore présente';
+  END IF;
+END $t18$;
+
 \echo 'RLS isolation: TOUS LES TESTS PASSENT'
 ROLLBACK;
