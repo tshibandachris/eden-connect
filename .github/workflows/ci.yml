@@ -43,6 +43,12 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/identity_bootstrap.sql
       - name: Tests invitations et gestion des membres
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/member_invitations.sql
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Installer les dépendances API pour les tests HTTP
+        working-directory: apps/api
+        run: npm install --no-audit --no-fund
       - name: Provisionner le compte runtime API pour les tests HTTP
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE eden_api WITH PASSWORD 'eden-api-ci'"
       - name: Tests HTTP d'intégration API et IDOR
