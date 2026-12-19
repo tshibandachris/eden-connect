@@ -3,6 +3,9 @@
 
 BEGIN;
 
+-- Nécessaire pour transférer la fonction SECURITY DEFINER à son rôle dédié.
+GRANT eden_identity TO CURRENT_USER;
+
 CREATE TABLE public.tenant_invitations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
@@ -176,6 +179,7 @@ $accept_invitation$;
 
 ALTER FUNCTION app.accept_tenant_invitation(bytea) OWNER TO eden_identity;
 REVOKE CREATE ON SCHEMA app FROM eden_identity;
+REVOKE eden_identity FROM CURRENT_USER;
 REVOKE ALL ON FUNCTION app.accept_tenant_invitation(bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.accept_tenant_invitation(bytea) TO eden_app;
 
