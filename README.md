@@ -2,17 +2,51 @@
 
 Plateforme omnicanale de relation client et d'automatisation commerciale (Facebook, Messenger, WhatsApp) — éditeur : **Eden Devs Corp**. Marché initial : RDC (Kinshasa).
 
-**État :** Lot 1 — première tranche API (authentification OIDC, synchronisation d'identité et création du premier tenant) en cours de validation. Le périmètre fonctionnel complet du Lot 1 reste à terminer.
+**État :** Lot 1 — authentification OIDC, multi-tenant, invitations et gestion des membres en cours de validation. Le Lot 1 n'est pas terminé.
 
 ## Démarrage rapide (base de données)
 
 ```bash
 docker compose up -d postgres redis
-bash scripts/migrate.sh                    # applique infrastructure/migrations/*.sql
+bash scripts/migrate.sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
 ```
 
-## API NestJS (première tranche Lot 1)\n\n```bash\ncd apps/api\ncp .env.example .env  # renseigner les valeurs locales ; ne jamais committer .env\nnpm install\nnpm run build\nnpm start\n```\n\nRoutes protégées : `GET /v1/auth/me` synchronise l'identité OIDC vérifiée ; `GET /v1/tenants` liste les adhésions actives ; `POST /v1/tenants` crée le premier tenant et son adhésion administrateur ; `POST /v1/tenants/:tenantId/select` valide le tenant actif ; `GET /v1/tenants/:tenantId/permissions` calcule les permissions effectives. Le client doit transmettre le tenant choisi à chaque requête métier ; le serveur revalide l'adhésion et pose le contexte avec `SET LOCAL` dans la transaction. L'API utilise le rôle PostgreSQL `eden_api` et passe explicitement à `eden_app` dans chaque transaction.\n\n## Documentation
+## API NestJS
+
+```bash
+cd apps/api
+cp .env.example .env  # renseigner les valeurs locales ; ne jamais committer .env
+npm install
+npm run build
+npm start
+```
+
+Toutes les routes sont protégées par JWT OIDC ES256/JWKS et exigent un e-mail vérifié.
+
+| Méthode | Route | Fonction |
+|---|---|---|
+| GET | `/v1/auth/me` | Synchroniser/consulter l'identité |
+| GET | `/v1/tenants` | Lister les tenants actifs |
+| POST | `/v1/tenants` | Créer le premier tenant et son owner |
+| POST | `/v1/tenants/:tenantId/select` | Vérifier l'adhésion et sélectionner un tenant |
+| GET | `/v1/tenants/:tenantId/permissions` | Lire les permissions effectives |
+| GET | `/v1/tenants/:tenantId/members` | Lister les membres (permission `members.manage`) |
+| POST | `/v1/tenants/:tenantId/members/invitations` | Créer une invitation |
+| GET | `/v1/tenants/:tenantId/members/invitations` | Lister les invitations sans jeton |
+| DELETE | `/v1/tenants/:tenantId/members/invitations/:invitationId` | Révoquer une invitation |
+| POST | `/v1/invitations/accept` | Accepter une invitation avec son jeton |
+| PATCH | `/v1/tenants/:tenantId/members/:membershipId/role` | Changer le rôle |
+| DELETE | `/v1/tenants/:tenantId/members/:membershipId` | Révoquer l'adhésion (désactivation) |
+| POST | `/v1/tenants/:tenantId/members/:membershipId/reactivate` | Réactiver une adhésion désactivée |
+
+La création d'une invitation retourne un jeton aléatoire à transmettre au destinataire par un canal sûr. Seule son empreinte SHA-256 est stockée. Le jeton n'est pas renvoyé lors de la consultation des invitations. L'envoi automatique d'e-mail n'est pas encore intégré.
+
+Chaque requête métier revalide l'adhésion et pose le contexte tenant avec `SET LOCAL` dans la transaction. Les opérations sensibles vérifient les permissions en base et écrivent un événement dans `audit_logs`. L'attribution du rôle `company_admin` exige aussi `tenant.manage`, et le dernier administrateur ne peut pas être rétrogradé ou désactivé.
+
+L'API se connecte avec le rôle PostgreSQL `eden_api` puis passe explicitement à `eden_app` dans chaque transaction.
+
+## Documentation
 
 | Document | Contenu |
 |---|---|
