@@ -20,10 +20,10 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 | Cahier des charges / PRD | `docs/product/PRD.md` | Rédigé |
 | Architecture technique | `docs/architecture/ARCHITECTURE.md`, `META-INTEGRATION.md` | Rédigé |
 | ADR | `docs/adr/` (9) | 7 Accepted, 2 Proposed (0005 auth, 0008 infra) |
-| Schéma PostgreSQL initial + RLS | `infrastructure/migrations/0001_init.sql` | Appliqué et testé sur PostgreSQL 16 (local) |
+| Schéma PostgreSQL + RLS | `infrastructure/migrations/0001_init.sql`, `0002_lot0_security_hardening.sql` | Initialisation + migration corrective rétrocompatible ; upgrade historique couvert par CI |
 | Stratégie de migration | `scripts/migrate.sh`, `CONTRIBUTING.md` | Testée (idempotente) |
-| Tests d'isolation | `tests/security/rls_isolation.sql` | 11 groupes passent, y compris sous un propriétaire non-superuser ; tests de mutation échouent comme attendu |
-| CI de base | `.github/workflows/ci.yml` | Verte (run n°1) ; renforcée pour migrer avec un propriétaire non-superuser |
+| Tests d'isolation et privilèges | `tests/security/rls_isolation.sql` | 19 scénarios ; rôles, resolver, ingestion et upgrade historique vérifiés en CI |
+| CI | `.github/workflows/ci.yml` | Migration vierge sous propriétaire non-superuser + upgrade d'une base historique + RLS + verrou + idempotence |
 | Conventions de code | `CONTRIBUTING.md`, `.editorconfig` | Rédigé |
 | Environnements | `docker-compose.yml`, `.env.example`, `DEPLOYMENT.md` | Dev prêt ; staging/prod non créés |
 
@@ -35,7 +35,11 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 | Lot | SHA | Tests exécutés | CI |
 |---|---|---|---|
 | 0 | `accd22f` (état initial) | DB-01 à DB-09 | Verte (run n°1) |
-| 0 (audit) | voir PR de correction | DB-01 à DB-11, migration sous propriétaire non-superuser | à constater sur la PR |
+| 0 (audit) | PR #2, SHA final de la branche | DB-01 à DB-19, installation vierge non-superuser et upgrade depuis `0001` historique | Run GitHub Actions associé au SHA de la PR |
 
 ## Audit du Lot 0 (19 déc. 2026)
 Trois défauts, invisibles tant que la CI migrait en superuser, corrigés : (1) la migration échouait sous un propriétaire non-superuser (données de référence insérées après l'activation de la RLS) ; (2) `resolve_channel()` ne renvoyait aucune ligne sous ce même propriétaire ; (3) un membre pouvait recevoir le rôle personnalisé d'un autre tenant. S'y ajoutent : `resolve_channel()` retiré à `eden_app`, colonne `signature_valid` supprimée (événements non signés jamais persistés).
+
+## Compatibilité des migrations
+
+La migration initiale `0001_init.sql` a déjà été utilisée avant l'audit. Les corrections ne reposent donc plus uniquement sur une modification de ce fichier : `0002_lot0_security_hardening.sql` applique les changements aux bases qui ont déjà enregistré `0001_init`. L'upgrade supprime les événements historiques dont la signature était invalide, puis retire l'ancien marqueur. Cette opération doit être précédée d'une sauvegarde et exécutée par le propriétaire des objets historiques ou un administrateur DB.
