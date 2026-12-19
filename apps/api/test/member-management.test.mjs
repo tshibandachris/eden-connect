@@ -37,6 +37,7 @@ async function tokenFor({ sub, email, name = 'Integration User', emailVerified =
 
 async function call(method, path, token, body) {
   const response = await fetch(`${baseUrl}${path}`, {
+    signal: AbortSignal.timeout(15_000),
     method,
     headers: {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -99,7 +100,10 @@ before(async () => {
 });
 
 after(async () => {
-  if (app) await app.close();
+  if (app) {
+    app.getHttpServer().closeAllConnections?.();
+    await app.close();
+  }
   if (adminPool) {
     try {
       await adminPool.query(
@@ -116,10 +120,13 @@ after(async () => {
       await adminPool.end();
     }
   }
-  if (server) await new Promise((resolve) => server.close(resolve));
+  if (server) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
-test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', async () => {
+test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', { timeout: 60_000 }, async () => {
   const ownerToken = await tokenFor({ sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner' });
   const inviteeToken = await tokenFor({ sub: `member-${suffix}`, email: inviteeEmail, name: 'Member' });
   const outsiderToken = await tokenFor({ sub: `outsider-${suffix}`, email: outsiderEmail, name: 'Outsider' });
