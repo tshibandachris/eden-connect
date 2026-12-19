@@ -27,7 +27,7 @@ jobs:
       # propriétaire NON-superuser : comme en production, la RLS forcée s'applique aux migrations
       DATABASE_URL_MIGRATOR: postgres://eden_migrator:migrator@localhost:5432/eden_connect
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Créer le rôle propriétaire non-superuser
         run: |
           psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 \
@@ -86,7 +86,7 @@ jobs:
     name: Hygiène du dépôt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Aucun fichier de secret versionné
         run: |
           if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
