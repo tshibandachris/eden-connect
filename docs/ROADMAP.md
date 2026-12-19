@@ -36,8 +36,8 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 - API NestJS : validation JWT ES256/JWKS, synchronisation d'identité, création/liste/sélection des tenants, calcul des permissions effectives, invitations, acceptation, liste des membres, changement de rôle, désactivation et réactivation.
 - Migrations `0004_api_runtime_role.sql` et `0005_list_my_tenants.sql` : rôle runtime dédié `eden_api` et lecture contrôlée des tenants de l'utilisateur.
 - Migration `0006_member_invitations.sql` : jetons hashés, acceptation atomique par e-mail vérifié, RLS et audit.
-- Tests SQL INV-01 à INV-11 ajoutés à la CI ; résultat à confirmer sur le head actuel.
-- Tests HTTP d'intégration/IDOR ajoutés (invitation, permissions, isolement tenant, rôles, révocation/réactivation, JWT) ; exécution CI à confirmer sur le head courant.
+- Tests SQL INV-01 à INV-11 : PASS — CI run #86 (`50535198355`).
+- Tests HTTP d'intégration/IDOR : PASS — CI run #86 (`50535198355`) pour invitation/acceptation, permissions, IDOR, dernier administrateur, rôles, révocation/réactivation et JWT de base.
 - Restent à faire : rotation JWKS, clé inconnue, expiration, scénarios de concurrence, extension des cas HTTP et revue de sécurité. Lot 1 non terminé.
 
 ## Actions requises avant le Lot 2
