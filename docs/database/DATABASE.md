@@ -16,11 +16,11 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 
 ## Migrations
 - `0001_init.sql` : schéma initial.
-- `0002_lot0_security_hardening.sql` : correctifs rétrocompatibles pour les bases ayant déjà enregistré `0001_init` (trigger d'appartenance, ingestion limitée, rôle resolver dédié, suppression des événements historiquement non signés).\n- `0003_identity_bootstrap.sql` : fonctions sécurisées de synchronisation OIDC et de création du premier tenant.\n- `0004_api_runtime_role.sql` : rôle de connexion `eden_api` sans héritage implicite ni bypass RLS.\n- `0005_list_my_tenants.sql` : fonction de lecture des seuls tenants actifs de l'identité synchronisée.
+- `0002_lot0_security_hardening.sql` : correctifs rétrocompatibles pour les bases ayant déjà enregistré `0001_init` (trigger d'appartenance, ingestion limitée, rôle resolver dédié, suppression des événements historiquement non signés).\n- `0003_identity_bootstrap.sql` : fonctions sécurisées de synchronisation OIDC et de création du premier tenant.\n- `0004_api_runtime_role.sql` : rôle de connexion `eden_api` sans héritage implicite ni bypass RLS.\n- `0005_list_my_tenants.sql` : fonction de lecture des seuls tenants actifs de l'identité synchronisée.\n- `0006_member_invitations.sql` : invitations à jeton hashé, acceptation atomique liée à l'e-mail OIDC vérifié, policies RLS et audit.
 - Une base existante doit exécuter `0002` avec le propriétaire des objets historiques ou un administrateur DB ; vérifier les droits et sauvegarder avant application.
 
 ## Tables (migration 0001)
-- **Identité :** `tenants`, `users`, `memberships`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
+- **Identité :** `tenants`, `users`, `memberships`, `tenant_invitations`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
 - **Canaux :** `channels`, `channel_credentials`, `channel_webhooks`, `webhook_events`
 - **Messagerie :** `contacts`, `contact_identities`, `contact_notes`, `conversations`, `conversation_assignments`, `messages`, `message_attachments`, `outbox_events`
 - **Commercial :** `automation_rules`, `automation_executions`, `products`, `pipeline_stages`, `deals`, `social_posts`
