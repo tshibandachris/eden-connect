@@ -37,7 +37,7 @@ async function tokenFor({ sub, email, name = 'Integration User', emailVerified =
 
 async function call(method, path, token, body) {
   const response = await fetch(`${baseUrl}${path}`, {
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(8_000),
     method,
     headers: {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -49,6 +49,18 @@ async function call(method, path, token, body) {
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
   return { status: response.status, data };
+}
+
+async function withTimeout(promise, label, ms = 10_000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function setup() {
@@ -107,9 +119,11 @@ async function setup() {
 }
 
 async function cleanup() {
+  console.log('integration: cleanup started');
   if (app) {
     app.getHttpServer().closeAllConnections?.();
-    await app.close();
+    await withTimeout(app.close(), 'app.close', 10_000);
+    console.log('integration: app closed');
   }
   if (adminPool) {
     try {
@@ -124,27 +138,31 @@ async function cleanup() {
         [[ownerEmail, inviteeEmail, outsiderEmail]],
       );
     } finally {
-      await adminPool.end();
+      await withTimeout(adminPool.end(), 'adminPool.end', 10_000);
+      console.log('integration: admin pool closed');
     }
   }
   if (server) {
     server.closeAllConnections?.();
-    await new Promise((resolve) => server.close(resolve));
+    await withTimeout(new Promise((resolve) => server.close(resolve)), 'jwks server close', 10_000);
+    console.log('integration: jwks server closed');
   }
 }
 
-test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', { timeout: 60_000 }, async () => {
+test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', { timeout: 120_000 }, async () => {
   try {
-    await setup();
+    await withTimeout(setup(), 'setup', 20_000);
     const ownerToken = await tokenFor({ sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner' });
   const inviteeToken = await tokenFor({ sub: `member-${suffix}`, email: inviteeEmail, name: 'Member' });
   const outsiderToken = await tokenFor({ sub: `outsider-${suffix}`, email: outsiderEmail, name: 'Outsider' });
 
+  console.log('integration: tokens signed');
   const created = await call('POST', '/v1/tenants', ownerToken, {
     name: 'API Integration Tenant',
     slug: tenantSlugs[0],
     defaultCurrency: 'USD',
   });
+  console.log('integration: create tenant response', created.status);
   assert.equal(created.status, 201, JSON.stringify(created.data));
   const tenantId = created.data.tenantId;
   const ownerMembershipId = created.data.membershipId;
@@ -154,6 +172,7 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
     email: inviteeEmail,
     roleId: salesAgentRoleId,
   });
+  console.log('integration: invite response', invite.status);
   assert.equal(invite.status, 201, JSON.stringify(invite.data));
   assert.equal(typeof invite.data.invitationToken, 'string');
   assert.equal(invite.data.invitationToken.length, 43);
@@ -161,11 +180,13 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   const accepted = await call('POST', '/v1/invitations/accept', inviteeToken, {
     token: invite.data.invitationToken,
   });
+  console.log('integration: accept response', accepted.status);
   assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
   const memberId = accepted.data.membershipId;
   assert.ok(memberId);
 
   const memberList = await call('GET', `/v1/tenants/${tenantId}/members`, ownerToken);
+  console.log('integration: member list response', memberList.status);
   assert.equal(memberList.status, 200, JSON.stringify(memberList.data));
   assert.equal(memberList.data.members.length, 2);
 
