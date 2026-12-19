@@ -15,6 +15,8 @@ let adminPool;
 let baseUrl;
 let privateKey;
 let issuer;
+let jwksDocument;
+let jwksUnavailable = false;
 let salesAgentRoleId;
 let analystRoleId;
 let companyAdminRoleId;
@@ -78,12 +80,13 @@ async function setup() {
   console.log('integration: signing keys ready');
   privateKey = signingKey;
   const jwk = await exportJWK(publicKey);
-  const jwks = { keys: [{ ...jwk, kid: 'eden-it-key', alg: 'ES256', use: 'sig' }] };
+  jwksDocument = { keys: [{ ...jwk, kid: 'eden-it-key', alg: 'ES256', use: 'sig' }] };
 
   server = createServer((req, res) => {
     if (req.url === '/jwks') {
+      if (jwksUnavailable) return;
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' });
-      res.end(JSON.stringify(jwks));
+      res.end(JSON.stringify(jwksDocument));
       return;
     }
     res.writeHead(404);
@@ -338,6 +341,33 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   const rejectedUnknownKid = await call('GET', '/v1/tenants', unknownKidToken);
   assert.equal(rejectedUnknownKid.status, 401);
+
+  // Rotation à chaud : le fournisseur publie une nouvelle clé avec un nouveau kid.
+  const { publicKey: rotatedPublicKey, privateKey: rotatedPrivateKey } = await generateKeyPair('ES256');
+  const rotatedJwk = await exportJWK(rotatedPublicKey);
+  jwksDocument = {
+    keys: [{ ...rotatedJwk, kid: 'eden-rotated-key', alg: 'ES256', use: 'sig' }],
+  };
+  const rotatedToken = await tokenFor({
+    sub: `rotated-key-${suffix}`,
+    email: `rotated-key-${suffix}@example.invalid`,
+    signingKey: rotatedPrivateKey,
+    kid: 'eden-rotated-key',
+  });
+  const acceptedRotatedKey = await call('GET', '/v1/tenants', rotatedToken);
+  assert.equal(acceptedRotatedKey.status, 200, JSON.stringify(acceptedRotatedKey.data));
+
+  // Une panne de rafraîchissement JWKS ne doit pas être présentée comme un JWT invalide.
+  const { privateKey: unavailableKey } = await generateKeyPair('ES256');
+  jwksUnavailable = true;
+  const unavailableKidToken = await tokenFor({
+    sub: `jwks-down-${suffix}`,
+    email: `jwks-down-${suffix}@example.invalid`,
+    signingKey: unavailableKey,
+    kid: 'eden-unavailable-key',
+  });
+  const unavailableJwks = await call('GET', '/v1/tenants', unavailableKidToken);
+  assert.equal(unavailableJwks.status, 503, JSON.stringify(unavailableJwks.data));
   } finally {
     await cleanup();
   }
