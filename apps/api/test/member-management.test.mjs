@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { NestFactory } from '@nestjs/core';
-import { Pool } from 'pg';
+import pg from 'pg';
+const { Pool } = pg;
 import { AppModule } from '../dist/app.module.js';
 
 let app;
