@@ -21,6 +21,7 @@ let companyAdminRoleId;
 const suffix = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
 const ownerEmail = `owner-${suffix}@example.invalid`;
 const inviteeEmail = `member-${suffix}@example.invalid`;
+const managerEmail = `manager-${suffix}@example.invalid`;
 const outsiderEmail = `outsider-${suffix}@example.invalid`;
 const tenantSlugs = [`api-it-${suffix}`, `api-outsider-${suffix}`];
 
@@ -214,6 +215,52 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
     roleId: salesAgentRoleId,
   });
   assert.equal(deniedInvite.status, 403);
+
+  // Un gestionnaire membres sans tenant.manage ne peut ni inviter ni attribuer
+  // un rôle élevé. Le rôle de test ne reçoit volontairement que members.manage.
+  const managerToken = await tokenFor({
+    sub: `manager-${suffix}`,
+    email: managerEmail,
+    name: 'Membership Manager',
+  });
+  const managerInvite = await call('POST', `/v1/tenants/${tenantId}/members/invitations`, ownerToken, {
+    email: managerEmail,
+    roleId: salesAgentRoleId,
+  });
+  assert.equal(managerInvite.status, 201, JSON.stringify(managerInvite.data));
+  const managerAccepted = await call('POST', '/v1/invitations/accept', managerToken, {
+    token: managerInvite.data.invitationToken,
+  });
+  assert.equal(managerAccepted.status, 201, JSON.stringify(managerAccepted.data));
+
+  const managerRole = await adminPool.query(
+    `INSERT INTO public.roles (tenant_id, code, name, is_system)
+     VALUES ($1, $2, 'Membership Manager', false) RETURNING id`,
+    [tenantId, `api_member_manager_${suffix}`],
+  );
+  const managerRoleId = managerRole.rows[0].id;
+  await adminPool.query(
+    `INSERT INTO public.role_permissions (role_id, permission_code)
+     VALUES ($1, 'members.manage')`,
+    [managerRoleId],
+  );
+  await adminPool.query(
+    'UPDATE public.memberships SET role_id = $1 WHERE tenant_id = $2 AND id = $3',
+    [managerRoleId, tenantId, managerAccepted.data.membershipId],
+  );
+
+  const managerCanList = await call('GET', `/v1/tenants/${tenantId}/members`, managerToken);
+  assert.equal(managerCanList.status, 200, JSON.stringify(managerCanList.data));
+  const managerCannotInviteAdmin = await call(
+    'POST', `/v1/tenants/${tenantId}/members/invitations`, managerToken,
+    { email: `elevated-invite-${suffix}@example.invalid`, roleId: companyAdminRoleId },
+  );
+  assert.equal(managerCannotInviteAdmin.status, 403);
+  const managerCannotPromote = await call(
+    'PATCH', `/v1/tenants/${tenantId}/members/${memberId}/role`, managerToken,
+    { roleId: companyAdminRoleId },
+  );
+  assert.equal(managerCannotPromote.status, 403);
 
   const lastAdminDowngrade = await call(
     'PATCH',
