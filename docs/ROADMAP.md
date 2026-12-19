@@ -19,17 +19,25 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 |---|---|---|
 | Cahier des charges / PRD | `docs/product/PRD.md` | Rédigé |
 | Architecture technique | `docs/architecture/ARCHITECTURE.md`, `META-INTEGRATION.md` | Rédigé |
-| ADR | `docs/adr/` (9) | 7 Accepted, 2 Proposed (0005 auth, 0008 infra) |
-| Schéma PostgreSQL + RLS | `infrastructure/migrations/0001_init.sql`, `0002_lot0_security_hardening.sql` | Initialisation + migration corrective rétrocompatible ; upgrade historique couvert par CI |
+| ADR | `docs/adr/` (9) | 8 Accepted, 1 Proposed (0008 infra) |
+| Schéma PostgreSQL + RLS | `infrastructure/migrations/0001_init.sql`, `0002_lot0_security_hardening.sql` | Lot 0 validé ; migration 0003 ouvre le bootstrap d'identité |
 | Stratégie de migration | `scripts/migrate.sh`, `CONTRIBUTING.md` | Testée (idempotente) |
-| Tests d'isolation et privilèges | `tests/security/rls_isolation.sql` | 19 scénarios ; rôles, resolver, ingestion et upgrade historique vérifiés en CI |
-| CI | `.github/workflows/ci.yml` | Migration vierge et upgrade historique sous propriétaire non-superuser + RLS + verrou + idempotence ; `actions/checkout` épinglée par SHA |
+| Tests d'isolation et privilèges | `tests/security/rls_isolation.sql`, `identity_bootstrap.sql` | 19 tests Lot 0 + tests AU-01/AU-02 en cours CI |
+| CI | `.github/workflows/ci.yml` | Migration vierge et upgrade historique sous propriétaire non-superuser + tests bootstrap + RLS + verrou + idempotence |
 | Conventions de code | `CONTRIBUTING.md`, `.editorconfig` | Rédigé |
 | Environnements | `docker-compose.yml`, `.env.example`, `DEPLOYMENT.md` | Dev prêt ; staging/prod non créés |
 
-## Actions requises de la direction avant le Lot 2 (délais externes)
+## Lot 1 — en cours
+
+- Branche dédiée : `feat/lot-1-auth-multitenant`, créée depuis le SHA de référence Lot 0 `245d447583b7c76f5a456fbfc2462c189d756295`.
+- ADR-0005 accepté : Supabase Auth dédié à Eden Connect ; JWT asymétriques vérifiés via JWKS ; autorisations métier en PostgreSQL.
+- Migration `0003_identity_bootstrap.sql` : rôle `eden_identity` NOLOGIN/NOBYPASSRLS, synchronisation de l'identité OIDC vérifiée, création atomique du tenant et adhésion owner.
+- Les tests SQL AU-01/AU-02 sont intégrés à la CI ; résultat à confirmer sur le head de branche.
+- API NestJS, gestion des sessions, choix du tenant, RBAC et invitations restent à implémenter et valider.
+
+## Actions requises avant le Lot 2
 1. Créer l'application Meta et les actifs de test.
-2. Trancher ADR-0005 (fournisseur OIDC) et ADR-0008 (hébergement).
+2. Trancher ADR-0008 (hébergement).
 
 ## Preuves de validation
 | Lot | SHA | Tests exécutés | CI |
@@ -43,6 +51,7 @@ Trois défauts, invisibles tant que la CI migrait en superuser, corrigés : (1) 
 ## Compatibilité des migrations
 
 La migration initiale `0001_init.sql` a déjà été utilisée avant l'audit. Les corrections ne reposent donc plus uniquement sur une modification de ce fichier : `0002_lot0_security_hardening.sql` applique les changements aux bases qui ont déjà enregistré `0001_init`. L'upgrade supprime les événements historiques dont la signature était invalide, puis retire l'ancien marqueur. Cette opération doit être précédée d'une sauvegarde et exécutée par le propriétaire des objets historiques ou un administrateur DB.
+
 ## Gouvernance avant fusion
 
-La politique de protection de `main` doit être vérifiée et activée dans les paramètres GitHub du dépôt. Le fichier `CONTRIBUTING.md` décrit une politique attendue, mais ne prouve pas son application effective. Cette vérification reste un préalable externe à la PR.
+La politique de protection de `main` est active via le ruleset `protect-main`. Toute fusion reste soumise à ses vérifications CI, à l'approbation requise et à la résolution des discussions.
