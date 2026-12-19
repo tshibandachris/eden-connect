@@ -124,7 +124,7 @@ CREATE TABLE memberships (
 CREATE OR REPLACE FUNCTION app.check_membership_role() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
-AS $
+AS $membership_role$
 DECLARE r_tenant uuid; r_found boolean;
 BEGIN
   -- Qualification explicite : une table temporaire "roles" ne peut pas usurper
@@ -139,7 +139,7 @@ BEGIN
     RAISE EXCEPTION 'role % appartient a un autre tenant', NEW.role_id USING ERRCODE = 'foreign_key_violation';
   END IF;
   RETURN NEW;
-END $;
+END $membership_role$;
 CREATE TRIGGER memberships_role_check BEFORE INSERT OR UPDATE OF role_id, tenant_id ON memberships
   FOR EACH ROW EXECUTE FUNCTION app.check_membership_role();
 

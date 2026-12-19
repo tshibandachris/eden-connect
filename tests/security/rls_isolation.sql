@@ -91,11 +91,11 @@ END $$;
 -- T8 : résolution du tenant d'un webhook depuis le canal enregistré
 RESET ROLE;
 SET LOCAL ROLE eden_worker;
-DO $ DECLARE t uuid; BEGIN
+DO $t8$ DECLARE t uuid; BEGIN
   SELECT tenant_id INTO t FROM app.resolve_channel('whatsapp','PHONE_A');
   IF t IS DISTINCT FROM 'aaaaaaaa-0000-0000-0000-000000000001'::uuid THEN RAISE EXCEPTION 'T8 FAIL: mauvaise résolution'; END IF;
   IF EXISTS (SELECT 1 FROM app.resolve_channel('whatsapp','INCONNU')) THEN RAISE EXCEPTION 'T8 FAIL: canal inconnu résolu'; END IF;
-END $$;
+END $t8$;
 
 -- T9 : idempotence des webhooks (même événement reçu deux fois)
 RESET ROLE;
@@ -153,7 +153,7 @@ SELECT set_config('app.tenant_id','aaaaaaaa-0000-0000-0000-000000000001', true);
 CREATE TEMP TABLE roles (id uuid, tenant_id uuid);
 INSERT INTO pg_temp.roles (id, tenant_id)
 VALUES ('bbbbbbbb-9000-0000-0000-000000000002', NULL);
-DO $ BEGIN
+DO $t12$ BEGIN
   BEGIN
     INSERT INTO memberships (tenant_id, user_id, role_id)
     VALUES ('aaaaaaaa-0000-0000-0000-000000000001',
@@ -162,28 +162,28 @@ DO $ BEGIN
     RAISE EXCEPTION 'T12 FAIL: table temporaire roles a usurpé la table de référence';
   EXCEPTION WHEN foreign_key_violation THEN NULL;
   END;
-END $;
+END $t12$;
 RESET ROLE;
 
 -- T13 : eden_ingest ne peut pas renseigner tenant_id.
 SET LOCAL ROLE eden_ingest;
-DO $ BEGIN
+DO $t13$ BEGIN
   BEGIN
     INSERT INTO webhook_events (tenant_id, provider, external_event_id, payload)
     VALUES ('aaaaaaaa-0000-0000-0000-000000000001','whatsapp','evt-forged','{}');
     RAISE EXCEPTION 'T13 FAIL: eden_ingest peut imposer tenant_id';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $t13$;
 
 -- T14 : eden_ingest ne peut pas résoudre les canaux.
-DO $ BEGIN
+DO $t14$ BEGIN
   BEGIN
     PERFORM * FROM app.resolve_channel('whatsapp','PHONE_A');
     RAISE EXCEPTION 'T14 FAIL: eden_ingest peut résoudre un canal';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $t14$;
 RESET ROLE;
 \echo 'RLS isolation: TOUS LES TESTS PASSENT'
 ROLLBACK;

@@ -22,10 +22,10 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | DB-06 | Audit | `audit_logs` immuable | 0 | ✅ T7 |
 | DB-07 | Webhooks | Tenant résolu depuis le canal, pas le payload | 0 | ✅ T8 |
 | DB-08 | Webhooks | Doublon d'événement rejeté ; `eden_ingest` sans accès métier | 0 | ✅ T9 |
-| DB-09 | Migrations | Runner idempotent, numérotation valide et verrou concurrent | 0 | ✅ CI `database`, `hygiene` |
-| DB-10 | Autorisations | Une table temporaire `roles` ne contourne pas le trigger membership | 0 | ✅ T12 |
-| DB-11 | Webhooks | `eden_ingest` ne peut pas imposer un tenant/canal | 0 | ✅ T13 |
-| DB-12 | Webhooks | `eden_ingest` ne peut pas résoudre les canaux | 0 | ✅ T14 |
+| DB-09 | Migrations | Runner idempotent, numérotation valide et verrou concurrent | 0 | à valider CI |
+| DB-10 | Autorisations | Une table temporaire `roles` ne contourne pas le trigger membership | 0 | à valider CI |
+| DB-11 | Webhooks | `eden_ingest` ne peut pas imposer un tenant/canal | 0 | à valider CI |
+| DB-12 | Webhooks | `eden_ingest` ne peut pas résoudre les canaux | 0 | à valider CI |
 | AU-01 | Auth | Connexion, déconnexion, révocation, JWT invalide/expiré | 1 | à faire |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
