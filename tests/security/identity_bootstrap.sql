@@ -44,6 +44,14 @@ BEGIN
     RAISE EXCEPTION 'MT-06 : liste des tenants de l’utilisateur incorrecte';
   END IF;
 
+  SELECT count(*) INTO v_count
+  FROM public.role_permissions rp
+  WHERE rp.role_id = (SELECT role_id FROM public.memberships WHERE id = v_membership_id)
+    AND rp.permission_code = 'members.manage';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'AU-03 : rôle company_admin sans permission members.manage';
+  END IF;
+
   IF app.current_tenant_id() <> v_tenant_id THEN
     RAISE EXCEPTION 'MT-02 : contexte tenant non défini par le bootstrap';
   END IF;
