@@ -1,5 +1,5 @@
 import {
-  BadRequestException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body,
+  BadRequestException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body, Param,
   ServiceUnavailableException, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
@@ -117,6 +117,32 @@ class AuthController {
 @UseGuards(JwtGuard)
 class TenantController {
   constructor(private readonly db: DatabaseService) {}
+  @Get()
+  list(@Req() req: AuthRequest) {
+    if (!req.user) throw new UnauthorizedException();
+    return this.db.withIdentity(req.user, async (client) => {
+      const result = await client.query(
+        'SELECT tenant_id, name, slug, tenant_status, default_currency, membership_id, membership_status, role_id FROM app.list_my_tenants()',
+      );
+      return { tenants: result.rows };
+    });
+  }
+
+  @Post(':tenantId/select')
+  select(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
+      throw new BadRequestException('Invalid tenant ID');
+    }
+    return this.db.withIdentity(req.user, async (client) => {
+      const result = await client.query<{ tenant_id: string }>(
+        'SELECT app.set_tenant_context($1) AS tenant_id',
+        [tenantId],
+      );
+      return { selectedTenantId: result.rows[0].tenant_id };
+    });
+  }
+
   @Post()
   create(@Req() req: AuthRequest, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();

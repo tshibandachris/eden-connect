@@ -37,6 +37,13 @@ BEGIN
     RAISE EXCEPTION 'MT-01 : création du tenant ou adhésion propriétaire absente';
   END IF;
 
+  SELECT count(*) INTO v_count
+  FROM app.list_my_tenants()
+  WHERE tenant_id = v_tenant_id AND membership_id = v_membership_id;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'MT-06 : liste des tenants de l’utilisateur incorrecte';
+  END IF;
+
   IF app.current_tenant_id() <> v_tenant_id THEN
     RAISE EXCEPTION 'MT-02 : contexte tenant non défini par le bootstrap';
   END IF;
