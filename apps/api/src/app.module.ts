@@ -407,8 +407,8 @@ class MemberController {
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       await this.db.lockTenantMemberships(client, tenantId);
-      const role = await client.query<{ id: string }>(
-        'SELECT id FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
+      const role = await client.query<{ id: string; code: string }>(
+        'SELECT id, code FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
         [roleId],
       );
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
