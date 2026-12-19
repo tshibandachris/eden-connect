@@ -9,6 +9,10 @@ BEGIN;
 DO $roles$
 DECLARE role_name text;
 BEGIN
+  -- Le rôle resolver n'existait pas dans la migration historique 0001.
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'eden_resolver') THEN
+    CREATE ROLE eden_resolver NOLOGIN NOBYPASSRLS;
+  END IF;
   FOREACH role_name IN ARRAY ARRAY['eden_app','eden_worker','eden_ingest','eden_resolver']
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
