@@ -4,10 +4,13 @@
 Défense en profondeur sur l'isolation des tenants : RLS + FK composites + contexte serveur + tests automatisés. Moindre privilège pour chaque rôle technique.
 
 ## Authentification et sessions
-OIDC, e-mail vérifié, réinitialisation sécurisée, révocation de sessions, MFA pour les comptes sensibles (ADR-0005).
+Supabase Auth OIDC sur un projet dédié à Eden Connect. Le backend vérifie les JWT via JWKS et n'accepte que l'algorithme asymétrique configuré (ES256). Vérifier issuer, audience, expiration, sujet et e-mail confirmé. Aucun secret partagé HS256 en production. Réinitialisation sécurisée, révocation des sessions et MFA pour les comptes sensibles.
 
 ## Autorisation
-Permissions métier en base ; vérification à chaque route (authentification → appartenance au tenant → permission → limites d'usage). Un membre ne reçoit pas automatiquement tous les droits de son rôle.
+Permissions métier en base ; vérification à chaque route (authentification → synchronisation identité → appartenance active au tenant → permission → limites d'usage). Un membre ne reçoit pas automatiquement tous les droits de son rôle. Les claims du JWT ne remplacent pas la vérification des memberships et permissions en base.
+
+## Contexte multi-tenant
+Le tenant demandé est une sélection, pas une preuve d'autorisation. L'API vérifie le statut du tenant et l'adhésion active avant de poser `app.tenant_id` dans la transaction. Le contexte est local à la transaction et n'est jamais accepté directement depuis un en-tête ou un paramètre sans validation.
 
 ## Secrets et tokens
 Chiffrement applicatif AES-256-GCM (ADR-0006) ; jamais dans les réponses API, les logs ou le frontend ; révocables ; aucun secret dans Git (contrôle CI).
