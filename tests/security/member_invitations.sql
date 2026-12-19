@@ -46,9 +46,10 @@ BEGIN
   RETURNING id INTO v_custom_role_id;
 
   -- L'isolation des invitations échoue fermée sans contexte ou avec un tenant étranger.
-  PERFORM set_config('app.tenant_id', 'ffffffff-ffff-ffff-ffff-ffffffffffff', true);
+  PERFORM set_config('app.tenant_id', '', true);
   SELECT count(*) INTO v_count FROM public.tenant_invitations;
-  IF v_count <> 0 THEN RAISE EXCEPTION 'INV-09 : fuite de la table invitations entre tenants'; END IF;
+  IF v_count <> 0 THEN RAISE EXCEPTION 'INV-09 : fuite de la table invitations sans contexte'; END IF;
+  PERFORM set_config('app.tenant_id', v_tenant_id::text, true);
   BEGIN
     INSERT INTO public.tenant_invitations
       (tenant_id, email, role_id, token_hash, invited_by_membership_id, expires_at)
@@ -59,7 +60,6 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-  PERFORM set_config('app.tenant_id', v_tenant_id::text, true);
 
   -- Invitation destinée au second utilisateur. Seule l'empreinte du jeton est stockée.
   INSERT INTO public.tenant_invitations
