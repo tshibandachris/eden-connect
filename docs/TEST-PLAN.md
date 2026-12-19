@@ -1,0 +1,40 @@
+# Plan de tests et critères de validation
+
+Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, résultat CI), pas sur une CI verte seule.
+
+## Seuils de qualité avant commercialisation
+- Zéro vulnérabilité critique ou élevée non corrigée.
+- Zéro fuite inter-tenant dans les tests.
+- Tous les scénarios E2E critiques réussis.
+- Aucune perte silencieuse d'événement accepté.
+- Aucun faux statut de livraison.
+- Restauration de sauvegarde démontrée.
+- Procédures d'incident documentées.
+
+## Catalogue des tests
+| ID | Domaine | Test exigé | Lot | État |
+|---|---|---|---|---|
+| DB-01 | Multi-tenant | Sans contexte, 0 ligne visible | 0 | ✅ `rls_isolation.sql` T1 |
+| DB-02 | Multi-tenant | Un tenant ne lit que ses données | 0 | ✅ T2, T6 |
+| DB-03 | Multi-tenant | Écriture inter-tenant refusée | 0 | ✅ T3 |
+| DB-04 | Multi-tenant | UPDATE/DELETE inter-tenant sans effet | 0 | ✅ T4 |
+| DB-05 | Multi-tenant | FK composites refusent les associations inter-tenant | 0 | ✅ T5 |
+| DB-06 | Audit | `audit_logs` immuable | 0 | ✅ T7 |
+| DB-07 | Webhooks | Tenant résolu depuis le canal, pas le payload | 0 | ✅ T8 |
+| DB-08 | Webhooks | Doublon d'événement rejeté ; `eden_ingest` sans accès métier | 0 | ✅ T9 |
+| DB-09 | Migrations | Runner idempotent, numérotation valide | 0 | ✅ CI `database`, `hygiene` |
+| AU-01 | Auth | Connexion, déconnexion, révocation, JWT invalide/expiré | 1 | à faire |
+| MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
+| ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
+| WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
+| MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
+| QU-01 | Files | Retry, saturation, reprise après arrêt Redis | 3 | à faire |
+| CR-01 | CRM | Doublons, permissions, historique | 4 | à faire |
+| AT-01 | Automatisation | Boucles bloquées, erreurs, reprise humaine | 5 | à faire |
+| BI-01 | Billing | Quotas, dépassements, suspension/réactivation | 7 | à faire |
+| SE-01 | Sécurité | Injection, IDOR, fuite de données, dépendances | 7 | à faire |
+| PE-01 | Performance | Charge concurrente | 7 | à faire |
+| OP-01 | Exploitation | Sauvegarde **et restauration** démontrées | 7 | à faire |
+
+## Règle d'évolution
+Toute nouvelle table métier ajoute ses cas au test d'isolation. Toute régression d'isolation bloque la fusion.

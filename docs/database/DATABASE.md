@@ -1,0 +1,34 @@
+# Modèle de données
+
+Source de vérité : `infrastructure/migrations/`. Ce document décrit les règles ; le SQL fait foi.
+
+## Règles
+1. Toute table métier porte `tenant_id NOT NULL` ; RLS activée **et forcée** (ADR-0002).
+2. Toute référence entre tables métier est une **FK composite** `(tenant_id, id)`.
+3. Événements entrants idempotents : `UNIQUE (provider, external_event_id)`.
+4. Messages sortants : `provider_message_id` conservé ; unicité `(tenant_id, channel_id, provider_message_id)`.
+5. `audit_logs` immuable (triggers + aucun droit UPDATE/DELETE).
+6. Montants en `bigint` + devise ; taux figé sur la facture (ADR-0007).
+7. Un compte externe (`provider`, `external_account_id`) n'appartient qu'à un tenant.
+8. Une seule conversation non close par identité de contact.
+
+## Tables (migration 0001)
+- **Identité :** `tenants`, `users`, `memberships`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
+- **Canaux :** `channels`, `channel_credentials`, `channel_webhooks`, `webhook_events`
+- **Messagerie :** `contacts`, `contact_identities`, `contact_notes`, `conversations`, `conversation_assignments`, `messages`, `message_attachments`, `outbox_events`
+- **Commercial :** `automation_rules`, `automation_executions`, `products`, `pipeline_stages`, `deals`, `social_posts`
+- **Plateforme :** `plans`, `subscriptions`, `invoices`, `audit_logs`
+
+## Rôles base de données
+| Rôle | Usage | Particularités |
+|---|---|---|
+| propriétaire / `eden_migrator` | migrations | jamais utilisé à l'exécution |
+| `eden_app` | API | NOBYPASSRLS, contexte tenant obligatoire |
+| `eden_worker` | workers | NOBYPASSRLS ; lit `webhook_events` sans contexte, puis pose le contexte du tenant résolu |
+| `eden_ingest` | réception des webhooks | INSERT seul sur `webhook_events` + `resolve_channel()` ; aucun accès métier |
+
+## Limites connues du schéma initial (à traiter dans les lots indiqués)
+- Partitionnement de `messages` / `webhook_events` : à évaluer selon la volumétrie (Lot 3+).
+- Création de comptes et administration globale (`users`, super admin) : fonctions `SECURITY DEFINER` au Lot 1.
+- Recherche plein texte des messages et détection de doublons avancée : Lots 3 et 4.
+- Quotas et consommation par tenant : tables de compteurs au Lot 7.
