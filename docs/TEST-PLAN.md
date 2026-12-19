@@ -53,9 +53,9 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | HTTP-04 | API | Dernier admin protégé contre rétrogradation et auto-révocation | 1 | PASS — CI #86 |
 | HTTP-05 | Auth | E-mail non vérifié et audience JWT incorrecte rejetés via HTTP | 1 | PASS — CI #86 |
 | HTTP-06 | Membres | Changement de rôle, désactivation et réactivation via HTTP | 1 | PASS — CI #86 |
-| HTTP-07 | Auth | JWT expiré, issuer incorrect et kid JWKS inconnu rejetés en 401 | 1 | en CI |
-| HTTP-08 | Invitations | Deux acceptations concurrentes du même jeton : exactement une réussit | 1 | en CI |
-| HTTP-09 | RBAC | members.manage sans tenant.manage ne peut inviter/promouvoir un rôle élevé | 1 | en CI |
+| HTTP-07 | Auth | JWT expiré, issuer incorrect et kid JWKS inconnu rejetés en 401 | 1 | PASS — CI #97 |
+| HTTP-08 | Invitations | Deux acceptations concurrentes du même jeton : exactement une réussit | 1 | PASS — CI #97 |
+| HTTP-09 | RBAC | members.manage sans tenant.manage ne peut inviter/promouvoir un rôle élevé | 1 | PASS — CI #97 |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
 | MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
