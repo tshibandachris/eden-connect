@@ -93,11 +93,11 @@ BEGIN
 
   PERFORM set_config('app.identity_subject', p_auth_subject, true);
 
-  INSERT INTO public.users (auth_subject, email, full_name)
+  INSERT INTO public.users AS existing (auth_subject, email, full_name)
   VALUES (p_auth_subject, p_email, nullif(btrim(p_full_name), ''))
   ON CONFLICT (auth_subject) DO UPDATE
     SET email = EXCLUDED.email,
-        full_name = COALESCE(EXCLUDED.full_name, public.users.full_name)
+        full_name = COALESCE(EXCLUDED.full_name, existing.full_name)
   RETURNING id INTO v_user_id;
 
   PERFORM set_config('app.user_id', v_user_id::text, true);
