@@ -253,5 +253,12 @@ DO $t18$ BEGIN
   END IF;
 END $t18$;
 
+-- T19 : les événements non validés hérités ne sont jamais conservés après upgrade.
+DO $t19$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.webhook_events WHERE external_event_id = 'legacy-invalid') THEN
+    RAISE EXCEPTION 'T19 FAIL: événement historique non signé conservé';
+  END IF;
+END $t19$;
+
 \echo 'RLS isolation: TOUS LES TESTS PASSENT'
 ROLLBACK;
