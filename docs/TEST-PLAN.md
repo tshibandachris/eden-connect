@@ -41,6 +41,9 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | INV-06 | Sécurité | Rejeu du jeton refusé | 1 | ajouté à member_invitations.sql |
 | INV-07 | Sécurité | Adresse différente de l'e-mail invité refusée | 1 | ajouté à member_invitations.sql |
 | INV-08 | Sécurité | Invitation révoquée refusée | 1 | ajouté à member_invitations.sql |
+| INV-09 | RLS | Table des invitations sans contexte invisible et écriture inter-tenant refusée | 1 | ajouté à member_invitations.sql |
+| INV-10 | Rôles | Acceptation avec rôle personnalisé du tenant | 1 | ajouté à member_invitations.sql |
+| INV-11 | Invitations | Invitation expirée refusée | 1 | ajouté à member_invitations.sql |
 | MEM-01 | API | Contrôle members.manage sur lecture et gestion des membres | 1 | à valider par tests HTTP |
 | MEM-02 | API | company_admin exige tenant.manage ; dernier admin protégé | 1 | à valider par tests HTTP |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
