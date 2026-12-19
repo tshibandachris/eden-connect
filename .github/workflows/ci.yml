@@ -43,6 +43,13 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/identity_bootstrap.sql
       - name: Tests invitations et gestion des membres
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/member_invitations.sql
+      - name: Provisionner le compte runtime API pour les tests HTTP
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE eden_api WITH PASSWORD 'eden-api-ci'"
+      - name: Tests HTTP d'intégration API et IDOR
+        working-directory: apps/api
+        env:
+          TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/eden_connect
+        run: DATABASE_URL="postgres://eden_api:eden-api-ci@localhost:5432/eden_connect" npm run test:integration
       - name: Vérifier la mise à niveau depuis la migration historique 0001
         env:
           DATABASE_URL_UPGRADE_ADMIN: postgres://postgres:postgres@localhost:5432/eden_upgrade
