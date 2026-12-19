@@ -23,7 +23,7 @@ GRANT USAGE ON SCHEMA app, public TO eden_identity;
 GRANT SELECT, INSERT, UPDATE ON public.users TO eden_identity;
 GRANT SELECT, INSERT ON public.tenants TO eden_identity;
 GRANT SELECT ON public.roles TO eden_identity;
-GRANT INSERT ON public.memberships TO eden_identity;
+GRANT SELECT, INSERT ON public.memberships TO eden_identity;
 GRANT INSERT ON public.audit_logs TO eden_identity;
 
 -- L'identité globale n'est accessible au rôle technique que pour le sujet OIDC
@@ -42,6 +42,19 @@ CREATE POLICY roles_identity_system_read ON public.roles
 CREATE POLICY tenants_identity_bootstrap ON public.tenants
   FOR INSERT TO eden_identity
   WITH CHECK (nullif(current_setting('app.user_id', true), '') IS NOT NULL);
+
+-- Le rôle technique ne peut lire que les adhésions de l'utilisateur synchronisé.
+CREATE POLICY memberships_identity_self_read ON public.memberships
+  FOR SELECT TO eden_identity
+  USING (user_id = app.current_user_id());
+
+CREATE POLICY tenants_identity_member_read ON public.tenants
+  FOR SELECT TO eden_identity
+  USING (EXISTS (
+    SELECT 1 FROM public.memberships m
+    WHERE m.tenant_id = tenants.id AND m.user_id = app.current_user_id()
+      AND m.status = 'active'
+  ));
 
 -- Le rôle technique ne peut créer que l'adhésion active de l'utilisateur courant
 -- avec le rôle système company_admin. La fonction vérifie aussi ces invariants.
@@ -178,13 +191,52 @@ $create_tenant$;
 
 ALTER FUNCTION app.create_tenant_for_current_user(text, public.citext, char(3)) OWNER TO eden_identity;
 
+
+-- Sélection du tenant courant : appartenance active et tenant actif obligatoires.
+CREATE OR REPLACE FUNCTION app.set_tenant_context(p_tenant_id uuid)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $set_tenant_context$
+DECLARE
+  v_user_id uuid;
+  v_tenant_id uuid;
+BEGIN
+  v_user_id := nullif(current_setting('app.user_id', true), '')::uuid;
+  IF v_user_id IS NULL OR p_tenant_id IS NULL THEN
+    RAISE EXCEPTION 'Identité et tenant requis' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT t.id INTO v_tenant_id
+  FROM public.tenants t
+  JOIN public.memberships m ON m.tenant_id = t.id
+  WHERE t.id = p_tenant_id
+    AND m.user_id = v_user_id
+    AND m.status = 'active'
+    AND t.status = 'active';
+
+  IF v_tenant_id IS NULL THEN
+    RAISE EXCEPTION 'Tenant inconnu, suspendu ou sans adhésion active'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM set_config('app.tenant_id', v_tenant_id::text, true);
+  RETURN v_tenant_id;
+END
+$set_tenant_context$;
+
+ALTER FUNCTION app.set_tenant_context(uuid) OWNER TO eden_identity;
+
 REVOKE CREATE ON SCHEMA app FROM eden_identity;
 REVOKE eden_identity FROM CURRENT_USER;
 
 REVOKE ALL ON FUNCTION app.ensure_identity(text, public.citext, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.create_tenant_for_current_user(text, public.citext, char(3)) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.set_tenant_context(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.ensure_identity(text, public.citext, text, boolean) TO eden_app;
 GRANT EXECUTE ON FUNCTION app.create_tenant_for_current_user(text, public.citext, char(3)) TO eden_app;
+GRANT EXECUTE ON FUNCTION app.set_tenant_context(uuid) TO eden_app;
 
 INSERT INTO public.schema_migrations (version)
 VALUES ('0003_identity_bootstrap')
