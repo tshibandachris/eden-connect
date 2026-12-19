@@ -70,8 +70,11 @@ BEGIN
     WHERE attrelid = 'public.webhook_events'::regclass
       AND attname = 'signature_valid' AND NOT attisdropped
   ) THEN
-    -- Ne jamais remettre en file des événements historiquement non validés.
+    -- Le propriétaire historique est soumis à FORCE RLS : neutraliser temporairement
+    -- FORCE sous verrou DDL transactionnel pour purger les lignes, puis le rétablir.
+    ALTER TABLE public.webhook_events NO FORCE ROW LEVEL SECURITY;
     EXECUTE 'DELETE FROM public.webhook_events WHERE signature_valid IS FALSE';
+    ALTER TABLE public.webhook_events FORCE ROW LEVEL SECURITY;
     ALTER TABLE public.webhook_events DROP COLUMN signature_valid;
   END IF;
 END
