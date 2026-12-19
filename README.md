@@ -2,7 +2,7 @@
 
 Plateforme omnicanale de relation client et d'automatisation commerciale (Facebook, Messenger, WhatsApp) — éditeur : **Eden Devs Corp**. Marché initial : RDC (Kinshasa).
 
-**État :** Lot 0 — cadrage et fondations. Aucun code applicatif ; le dépôt contient les spécifications, les ADR, le schéma PostgreSQL initial et la CI de validation.
+**État :** Lot 1 — première tranche API (authentification OIDC, synchronisation d'identité et création du premier tenant) en cours de validation. Le périmètre fonctionnel complet du Lot 1 reste à terminer.
 
 ## Démarrage rapide (base de données)
 
@@ -12,7 +12,7 @@ bash scripts/migrate.sh                    # applique infrastructure/migrations/
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
 ```
 
-## Documentation
+## API NestJS (première tranche Lot 1)\n\n```bash\ncd apps/api\ncp .env.example .env  # renseigner les valeurs locales ; ne jamais committer .env\nnpm install\nnpm run build\nnpm start\n```\n\nRoutes protégées : `GET /v1/auth/me` synchronise l'identité OIDC vérifiée ; `POST /v1/tenants` crée le premier tenant et son adhésion administrateur dans une transaction. L'API utilise le rôle PostgreSQL `eden_api` et passe explicitement à `eden_app` dans chaque transaction.\n\n## Documentation
 
 | Document | Contenu |
 |---|---|
