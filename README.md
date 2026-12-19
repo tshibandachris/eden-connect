@@ -44,7 +44,7 @@ La création d'une invitation retourne un jeton aléatoire à transmettre au des
 
 Chaque requête métier revalide l'adhésion et pose le contexte tenant avec `SET LOCAL` dans la transaction. Les opérations sensibles vérifient les permissions en base et écrivent un événement dans `audit_logs`. L'attribution du rôle `company_admin` exige aussi `tenant.manage`, et le dernier administrateur ne peut pas être rétrogradé ou désactivé.
 
-L'API se connecte avec le rôle PostgreSQL `eden_api` puis passe explicitement à `eden_app` dans chaque transaction.
+L'API se connecte avec le rôle PostgreSQL `eden_api` puis passe explicitement à `eden_app` dans chaque transaction. La CI exécute aussi des tests HTTP contre PostgreSQL avec un vrai rôle runtime, un JWKS ES256 de test et des scénarios d'isolation/IDOR.
 
 ## Documentation
 
