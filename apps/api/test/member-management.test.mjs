@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import test, { before, after, describe } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -51,8 +51,7 @@ async function call(method, path, token, body) {
   return { status: response.status, data };
 }
 
-describe('Eden Connect API integration', () => {
-before({ timeout: 60_000 }, async () => {
+async function setup() {
   console.log('integration: before started');
   if (!process.env.DATABASE_URL || !process.env.TEST_ADMIN_DATABASE_URL) {
     throw new Error('DATABASE_URL and TEST_ADMIN_DATABASE_URL are required');
@@ -105,9 +104,9 @@ before({ timeout: 60_000 }, async () => {
   const address = app.getHttpServer().address();
   if (!address || typeof address === 'string') throw new Error('API server did not bind');
   baseUrl = `http://127.0.0.1:${address.port}`;
-});
+}
 
-after(async () => {
+async function cleanup() {
   if (app) {
     app.getHttpServer().closeAllConnections?.();
     await app.close();
@@ -132,10 +131,12 @@ after(async () => {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
-});
+}
 
 test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', { timeout: 60_000 }, async () => {
-  const ownerToken = await tokenFor({ sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner' });
+  try {
+    await setup();
+    const ownerToken = await tokenFor({ sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner' });
   const inviteeToken = await tokenFor({ sub: `member-${suffix}`, email: inviteeEmail, name: 'Member' });
   const outsiderToken = await tokenFor({ sub: `outsider-${suffix}`, email: outsiderEmail, name: 'Outsider' });
 
@@ -227,5 +228,7 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   const rejectedAudience = await call('GET', '/v1/tenants', wrongAudience);
   assert.equal(rejectedAudience.status, 401);
-});
+  } finally {
+    await cleanup();
+  }
 });
