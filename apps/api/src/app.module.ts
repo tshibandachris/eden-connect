@@ -312,14 +312,16 @@ class MemberController {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest();
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
-      const role = await client.query<{ id: string; code: string }>(
-        'SELECT id, code FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
-        [roleId],
-      );
+      const role = await client.query<{ id: string; elevated: boolean }>(`
+        SELECT r.id, EXISTS (
+          SELECT 1 FROM public.role_permissions rp
+          WHERE rp.role_id = r.id AND rp.permission_code IN ('tenant.manage', 'members.manage')
+        ) AS elevated
+        FROM public.roles r
+        WHERE r.id = $1 AND (r.tenant_id IS NULL OR r.tenant_id = app.current_tenant_id())
+      `, [roleId]);
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
-      if (role.rows[0].code === 'company_admin') {
-        await this.db.requirePermission(client, userId, 'tenant.manage');
-      }
+      if (role.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
       const existing = await client.query<{ status: string }>(`
         SELECT m.status FROM public.memberships m
         JOIN public.users u ON u.id = m.user_id
@@ -410,14 +412,16 @@ class MemberController {
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       await this.db.lockTenantMemberships(client, tenantId);
-      const role = await client.query<{ id: string; code: string }>(
-        'SELECT id, code FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
-        [roleId],
-      );
+      const role = await client.query<{ id: string; elevated: boolean; code: string }>(`
+        SELECT r.id, r.code, EXISTS (
+          SELECT 1 FROM public.role_permissions rp
+          WHERE rp.role_id = r.id AND rp.permission_code IN ('tenant.manage', 'members.manage')
+        ) AS elevated
+        FROM public.roles r
+        WHERE r.id = $1 AND (r.tenant_id IS NULL OR r.tenant_id = app.current_tenant_id())
+      `, [roleId]);
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
-      if (role.rows[0].code === 'company_admin') {
-        await this.db.requirePermission(client, userId, 'tenant.manage');
-      }
+      if (role.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
       if (role.rows[0].code !== 'company_admin') {
         await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
       }
@@ -443,6 +447,17 @@ class MemberController {
     if (!UUID_RE.test(tenantId) || !UUID_RE.test(membershipId)) throw new BadRequestException('Invalid identifier');
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
+      const target = await client.query<{ elevated: boolean }>(`
+        SELECT EXISTS (
+          SELECT 1 FROM public.role_permissions rp
+          WHERE rp.role_id = m.role_id AND rp.permission_code IN ('tenant.manage', 'members.manage')
+        ) AS elevated
+        FROM public.memberships m
+        WHERE m.id = $1 AND m.tenant_id = app.current_tenant_id() AND m.status = 'disabled'
+        FOR UPDATE OF m
+      `, [membershipId]);
+      if (target.rowCount !== 1) throw new BadRequestException('Disabled membership not found');
+      if (target.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
       const result = await client.query(`
         UPDATE public.memberships SET status = 'active'
         WHERE id = $1 AND tenant_id = app.current_tenant_id() AND status = 'disabled'
