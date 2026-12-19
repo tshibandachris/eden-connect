@@ -9,6 +9,8 @@ DECLARE
   v_user_id uuid;
   v_tenant_id uuid;
   v_membership_id uuid;
+  v_other_user_id uuid;
+  v_other_tenant_id uuid;
   v_count integer;
 BEGIN
   SELECT user_id INTO v_user_id
@@ -59,6 +61,36 @@ BEGIN
   IF v_count <> 1 THEN
     RAISE EXCEPTION 'AU-02 : événement de création du tenant non journalisé';
   END IF;
+
+  -- Une identité distincte ne peut pas sélectionner le tenant créé par le premier utilisateur.
+  SELECT user_id INTO v_other_user_id
+  FROM app.ensure_identity(
+    'lot1-test-subject-0002',
+    'lot1-other@example.invalid',
+    'Lot 1 Other User',
+    true
+  );
+  SELECT tenant_id INTO v_other_tenant_id
+  FROM app.create_tenant_for_current_user(
+    'Lot 1 Other Tenant',
+    'lot1-other-tenant-0002',
+    'CDF'
+  );
+
+  -- Revenir à l'identité initiale puis tenter de sélectionner le tenant étranger.
+  PERFORM * FROM app.ensure_identity(
+    'lot1-test-subject-0001',
+    'lot1-owner@example.invalid',
+    'Lot 1 Test Owner',
+    true
+  );
+  BEGIN
+    PERFORM app.set_tenant_context(v_other_tenant_id);
+    RAISE EXCEPTION 'MT-05 : sélection d’un tenant étranger acceptée';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  PERFORM app.set_tenant_context(v_tenant_id);
 
   -- Le client ne peut pas contourner les fonctions et insérer directement une identité.
   BEGIN
