@@ -31,7 +31,8 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | DB-15 | Résolution | `resolve_channel()` appartient à `eden_resolver`, seul `eden_worker` peut l'exécuter et le resolver ne lit que 5 colonnes | 0 | ✅ T17 |
 | DB-16 | Webhooks | `eden_ingest` ne peut écrire les colonnes de routage/état ; ancienne colonne de signature absente | 0 | ✅ T18 |
 | DB-17 | Migrations | Une base ayant déjà appliqué l'ancienne `0001` reçoit `0002` sous propriétaire non-superuser ; les événements historiquement non validés sont purgés | 0 | ✅ CI run #23 et #24 |
-| AU-01 | Auth | Connexion, déconnexion, révocation, JWT invalide/expiré | 1 | à faire |
+| AU-01 | Auth | Synchronisation du sujet OIDC, e-mail vérifié, création du tenant et adhésion propriétaire atomiques | 1 | en CI |
+| AU-02 | Auth | E-mail non vérifié et insertion directe dans users refusés | 1 | en CI |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
