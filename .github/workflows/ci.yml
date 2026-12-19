@@ -37,6 +37,8 @@ jobs:
         run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
       - name: Tests d'isolation multi-tenant
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Tests de bootstrap identité et création du tenant
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/identity_bootstrap.sql
       - name: Vérifier la mise à niveau depuis la migration historique 0001
         env:
           DATABASE_URL_UPGRADE_ADMIN: postgres://postgres:postgres@localhost:5432/eden_upgrade
