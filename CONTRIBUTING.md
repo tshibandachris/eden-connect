@@ -1,10 +1,10 @@
 # Contribuer
 
 ## Branches
-`main` (protégée) · `develop` · `feature/*` · `fix/*` · `release/*`. Aucun commit direct sur `main`.
+`main` (protection GitHub à vérifier/activer) · `develop` · `feature/*` · `fix/*` · `release/*`. Aucun commit direct sur `main`.
 
 ## Pull Requests
-- PR obligatoire, CI verte obligatoire, au moins une revue.
+- PR obligatoire, CI verte obligatoire, au moins une revue.\n- La politique attendue ne prouve pas que GitHub l'applique : vérifier les règles effectives dans les paramètres du dépôt avant toute fusion. Ne jamais considérer `main` protégée sur la seule base de ce document.
 - Toute PR touchant `infrastructure/migrations/`, l'authentification, les webhooks ou les secrets exige une **revue de sécurité**.
 - La PR décrit : objectif, fichiers modifiés, tests exécutés et résultat. Les preuves de validation d'un lot (SHA, tests, CI) sont consignées dans `docs/ROADMAP.md`.
 
