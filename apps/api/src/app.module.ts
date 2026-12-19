@@ -348,7 +348,7 @@ class MemberController {
       await client.query(`
         INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
         VALUES (app.current_tenant_id(), $1, 'membership.invitation.created',
-                'invitation', $2, jsonb_build_object('email', $3, 'role_id', $4))
+                'invitation', $2, jsonb_build_object('email', $3::text, 'role_id', $4::text))
       `, [userId, invitation.id, email, roleId]);
       return {
         invitationId: invitation.id,
@@ -395,7 +395,7 @@ class MemberController {
       await client.query(`
         INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
         VALUES (app.current_tenant_id(), $1, 'membership.invitation.revoked',
-                'invitation', $2, jsonb_build_object('email', $3))
+                'invitation', $2, jsonb_build_object('email', $3::text))
       `, [userId, invitationId, result.rows[0].email]);
       return { revoked: true, invitationId };
     });
@@ -434,7 +434,7 @@ class MemberController {
       await client.query(`
         INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
         VALUES (app.current_tenant_id(), $1, 'membership.role.updated',
-                'membership', $2, jsonb_build_object('role_id', $3))
+                'membership', $2, jsonb_build_object('role_id', $3::text))
       `, [userId, membershipId, roleId]);
       return { membershipId, roleId };
     });
