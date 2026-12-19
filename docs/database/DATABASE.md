@@ -14,7 +14,12 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 9. `memberships.role_id` : rôle système ou rôle du même tenant, garanti par le déclencheur `memberships_role_check` (une FK composite est impossible car les rôles système ont `tenant_id` NULL).
 10. Les migrations s'exécutent avec un propriétaire **non-superuser** (la CI le vérifie) ; les données de référence sont insérées avant l'activation de la RLS.
 
-## Migrations\n- `0001_init.sql` : schéma initial.\n- `0002_lot0_security_hardening.sql` : correctifs rétrocompatibles pour les bases ayant déjà enregistré `0001_init` (trigger d'appartenance, ingestion limitée, rôle resolver dédié, suppression des événements historiquement non signés).\n- Une base existante doit exécuter `0002` avec le propriétaire des objets historiques ou un administrateur DB ; vérifier les droits et sauvegarder avant application.\n\n## Tables (migration 0001)
+## Migrations
+- `0001_init.sql` : schéma initial.
+- `0002_lot0_security_hardening.sql` : correctifs rétrocompatibles pour les bases ayant déjà enregistré `0001_init` (trigger d'appartenance, ingestion limitée, rôle resolver dédié, suppression des événements historiquement non signés).
+- Une base existante doit exécuter `0002` avec le propriétaire des objets historiques ou un administrateur DB ; vérifier les droits et sauvegarder avant application.
+
+## Tables (migration 0001)
 - **Identité :** `tenants`, `users`, `memberships`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
 - **Canaux :** `channels`, `channel_credentials`, `channel_webhooks`, `webhook_events`
 - **Messagerie :** `contacts`, `contact_identities`, `contact_notes`, `conversations`, `conversation_assignments`, `messages`, `message_attachments`, `outbox_events`
