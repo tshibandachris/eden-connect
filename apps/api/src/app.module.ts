@@ -26,7 +26,11 @@ class JwtGuard implements CanActivate {
     try {
       const url = new URL(uri);
       if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production') return null;
-      return createRemoteJWKSet(url, { timeoutDuration: 5_000, cooldownDuration: 30_000, cacheMaxAge: 600_000 });
+      return createRemoteJWKSet(url, {
+        timeoutDuration: 5_000,
+        cooldownDuration: process.env.NODE_ENV === 'test' ? 0 : 30_000,
+        cacheMaxAge: 600_000,
+      });
     } catch { return null; }
   }
 
