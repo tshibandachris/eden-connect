@@ -1,0 +1,151 @@
+import {
+  CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body,
+  ServiceUnavailableException, UnauthorizedException, UseGuards,
+} from '@nestjs/common';
+import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import type { JWTPayload } from 'jose';
+import { Pool, PoolClient } from 'pg';
+import type { Request } from 'express';
+
+interface AuthenticatedUser { sub: string; email: string; email_verified: true; name?: string; }
+type AuthRequest = Request & { user?: AuthenticatedUser };
+
+@Injectable()
+class JwtGuard implements CanActivate {
+  private readonly issuer = process.env.OIDC_ISSUER;
+  private readonly audience = process.env.OIDC_AUDIENCE;
+  private readonly jwks = this.createJwks();
+
+  private createJwks() {
+    const uri = process.env.OIDC_JWKS_URI;
+    if (!this.issuer || !this.audience || !uri) return null;
+    try {
+      const url = new URL(uri);
+      if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production') return null;
+      return createRemoteJWKSet(url, { timeoutDuration: 5_000, cooldownDuration: 30_000, cacheMaxAge: 600_000 });
+    } catch { return null; }
+  }
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    if (!this.jwks || !this.issuer || !this.audience) {
+      throw new ServiceUnavailableException('OIDC is not configured');
+    }
+    const req = context.switchToHttp().getRequest<AuthRequest>();
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw new UnauthorizedException('Bearer token required');
+    const token = header.slice(7).trim();
+    if (!token || token.length > 16_384) throw new UnauthorizedException('Invalid bearer token');
+    try {
+      const { payload } = await jwtVerify(token, this.jwks, {
+        algorithms: ['ES256'], issuer: this.issuer, audience: this.audience,
+        requiredClaims: ['sub', 'exp', 'iat'], clockTolerance: 5, maxTokenAge: '1h',
+      });
+      req.user = this.toUser(payload);
+      return true;
+    } catch (error) {
+      if (error instanceof errors.JWKSNoMatchingKey || error instanceof errors.JWKSTimeout) {
+        throw new ServiceUnavailableException('Identity provider keys temporarily unavailable');
+      }
+      if (error instanceof UnauthorizedException) throw error;
+      throw new UnauthorizedException('Invalid or expired access token');
+    }
+  }
+
+  private toUser(p: JWTPayload): AuthenticatedUser {
+    if (typeof p.sub !== 'string' || p.sub.length < 1 || p.sub.length > 255) {
+      throw new UnauthorizedException('Invalid token subject');
+    }
+    if (typeof p.email !== 'string' || p.email.length > 320 || !p.email.includes('@') || p.email_verified !== true) {
+      throw new UnauthorizedException('A verified email is required');
+    }
+    const user: AuthenticatedUser = { sub: p.sub, email: p.email, email_verified: true };
+    if (typeof p.name === 'string' && p.name.length <= 200) user.name = p.name;
+    return user;
+  }
+}
+
+@Injectable()
+class DatabaseService {
+  private readonly pool: Pool;
+  constructor() {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) throw new Error('DATABASE_URL is required');
+    this.pool = new Pool({
+      connectionString, max: 10, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000,
+      statement_timeout: 10_000, application_name: 'eden-connect-api',
+      ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true } : undefined,
+    });
+    this.pool.on('error', () => { /* Do not log connection details. */ });
+  }
+  async onModuleDestroy(): Promise<void> { await this.pool.end(); }
+
+  async withIdentity<T>(user: AuthenticatedUser, work: (client: PoolClient, id: string) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect().catch(() => { throw new ServiceUnavailableException('Database unavailable'); });
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE eden_app');
+      const result = await client.query<{ user_id: string }>(
+        'SELECT user_id FROM app.ensure_identity($1, $2, $3, $4)',
+        [user.sub, user.email, user.name ?? null, user.email_verified],
+      );
+      const id = result.rows[0]?.user_id;
+      if (!id) throw new Error('Identity synchronization returned no user');
+      const value = await work(client, id);
+      await client.query('COMMIT');
+      return value;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+}
+
+@Controller('auth')
+@UseGuards(JwtGuard)
+class AuthController {
+  constructor(private readonly db: DatabaseService) {}
+  @Get('me')
+  me(@Req() req: AuthRequest) {
+    if (!req.user) throw new UnauthorizedException();
+    return this.db.withIdentity(req.user, async (_client, id) => ({
+      id, subject: req.user!.sub, email: req.user!.email, fullName: req.user!.name ?? null,
+    }));
+  }
+}
+
+@Controller('tenants')
+@UseGuards(JwtGuard)
+class TenantController {
+  constructor(private readonly db: DatabaseService) {}
+  @Post()
+  create(@Req() req: AuthRequest, @Body() body: unknown) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new UnauthorizedException('Invalid tenant payload');
+    }
+    const input = body as Record<string, unknown>;
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    const slug = typeof input.slug === 'string' ? input.slug.trim() : '';
+    const currency = input.defaultCurrency === undefined ? 'USD' : input.defaultCurrency;
+    if (name.length < 2 || name.length > 120 ||
+        !/^[a-z0-9]([a-z0-9-]{1,46}[a-z0-9])?$/.test(slug) ||
+        (currency !== 'USD' && currency !== 'CDF')) {
+      throw new UnauthorizedException('Invalid tenant fields');
+    }
+    return this.db.withIdentity(req.user, async (client) => {
+      const result = await client.query<{ tenant_id: string; membership_id: string }>(
+        'SELECT tenant_id, membership_id FROM app.create_tenant_for_current_user($1, $2, $3)',
+        [name, slug, currency],
+      );
+      const row = result.rows[0];
+      if (!row) throw new Error('Tenant bootstrap returned no result');
+      return { tenantId: row.tenant_id, membershipId: row.membership_id, currency };
+    });
+  }
+}
+
+@Module({
+  controllers: [AuthController, TenantController],
+  providers: [DatabaseService, JwtGuard],
+})
+export class AppModule {}
