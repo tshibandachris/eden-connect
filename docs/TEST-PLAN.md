@@ -47,6 +47,12 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | MEM-01 | API | Contrôle members.manage sur lecture et gestion des membres | 1 | à valider par tests HTTP |
 | MEM-02 | API | company_admin exige tenant.manage ; dernier admin protégé | 1 | à valider par tests HTTP |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
+| HTTP-01 | API | Création invitation, acceptation OIDC et liste membres via HTTP | 1 | test d'intégration ajouté |
+| HTTP-02 | API | members.manage requis pour lister/inviter | 1 | test d'intégration ajouté |
+| HTTP-03 | API | IDOR : un utilisateur ne peut pas lire les membres d'un autre tenant | 1 | test d'intégration ajouté |
+| HTTP-04 | API | Dernier admin protégé contre rétrogradation et auto-révocation | 1 | test d'intégration ajouté |
+| HTTP-05 | Auth | E-mail non vérifié et audience JWT incorrecte rejetés via HTTP | 1 | test d'intégration ajouté |
+| HTTP-06 | Membres | Changement de rôle, désactivation et réactivation via HTTP | 1 | test d'intégration ajouté |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
 | MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
