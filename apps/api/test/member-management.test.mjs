@@ -24,15 +24,19 @@ const inviteeEmail = `member-${suffix}@example.invalid`;
 const outsiderEmail = `outsider-${suffix}@example.invalid`;
 const tenantSlugs = [`api-it-${suffix}`, `api-outsider-${suffix}`];
 
-async function tokenFor({ sub, email, name = 'Integration User', emailVerified = true, audience = 'authenticated', expires = '5m' }) {
+async function tokenFor({
+  sub, email, name = 'Integration User', emailVerified = true,
+  audience = 'authenticated', expires = '5m', signingKey = privateKey,
+  kid = 'eden-it-key', tokenIssuer = issuer,
+}) {
   return new SignJWT({ email, email_verified: emailVerified, name })
-    .setProtectedHeader({ alg: 'ES256', kid: 'eden-it-key' })
-    .setIssuer(issuer)
+    .setProtectedHeader({ alg: 'ES256', kid })
+    .setIssuer(tokenIssuer)
     .setAudience(audience)
     .setSubject(sub)
     .setIssuedAt()
     .setExpirationTime(expires)
-    .sign(privateKey);
+    .sign(signingKey);
 }
 
 async function call(method, path, token, body) {
@@ -183,11 +187,17 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   assert.equal(typeof invite.data.invitationToken, 'string');
   assert.equal(invite.data.invitationToken.length, 43);
 
-  const accepted = await call('POST', '/v1/invitations/accept', inviteeToken, {
-    token: invite.data.invitationToken,
-  });
-  console.log('integration: accept response', accepted.status);
-  assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
+  // Deux requêtes concurrentes tentent de consommer le même jeton :
+  // le verrou FOR UPDATE doit garantir exactement une acceptation.
+  const acceptanceAttempts = await Promise.all([
+    call('POST', '/v1/invitations/accept', inviteeToken, { token: invite.data.invitationToken }),
+    call('POST', '/v1/invitations/accept', inviteeToken, { token: invite.data.invitationToken }),
+  ]);
+  const acceptedResponses = acceptanceAttempts.filter((response) => response.status === 201);
+  const rejectedResponses = acceptanceAttempts.filter((response) => response.status === 403);
+  assert.equal(acceptedResponses.length, 1, JSON.stringify(acceptanceAttempts));
+  assert.equal(rejectedResponses.length, 1, JSON.stringify(acceptanceAttempts));
+  const accepted = acceptedResponses[0];
   const memberId = accepted.data.membershipId;
   assert.ok(memberId);
 
@@ -255,6 +265,32 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   const rejectedAudience = await call('GET', '/v1/tenants', wrongAudience);
   assert.equal(rejectedAudience.status, 401);
+
+  const expiredToken = await tokenFor({
+    sub: `expired-${suffix}`,
+    email: `expired-${suffix}@example.invalid`,
+    expires: '-1m',
+  });
+  const rejectedExpired = await call('GET', '/v1/tenants', expiredToken);
+  assert.equal(rejectedExpired.status, 401);
+
+  const wrongIssuerToken = await tokenFor({
+    sub: `wrong-issuer-${suffix}`,
+    email: `wrong-issuer-${suffix}@example.invalid`,
+    tokenIssuer: 'https://issuer.invalid/',
+  });
+  const rejectedIssuer = await call('GET', '/v1/tenants', wrongIssuerToken);
+  assert.equal(rejectedIssuer.status, 401);
+
+  const { privateKey: unknownSigningKey } = await generateKeyPair('ES256');
+  const unknownKidToken = await tokenFor({
+    sub: `unknown-kid-${suffix}`,
+    email: `unknown-kid-${suffix}@example.invalid`,
+    signingKey: unknownSigningKey,
+    kid: 'unknown-signing-key',
+  });
+  const rejectedUnknownKid = await call('GET', '/v1/tenants', unknownKidToken);
+  assert.equal(rejectedUnknownKid.status, 401);
   } finally {
     await cleanup();
   }
