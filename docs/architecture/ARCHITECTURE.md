@@ -4,16 +4,14 @@
 ```
 Canaux (Facebook · Messenger · WhatsApp)
         │ webhooks / API
-┌───────▼─────────────────────────────────────────────────┐
-│ apps/api (NestJS)         apps/worker (NestJS+BullMQ)│
-│  webhooks · auth · REST    webhook-processor          │
-│  conversations · crm       message-dispatcher         │
-│  automation · social       automation-runner          │
-│  analytics · billing       analytics-processor        │
-└───────┬───────────────┬───────────────┬─────────────┘
-   PostgreSQL (RLS)   Redis/BullMQ   Cloudflare R2
-        ▲
-   apps/web (Next.js) — Inbox · CRM · Bot · Social · Analytics · Admin
+        ▼
+apps/api (NestJS)  +  apps/worker (NestJS + BullMQ)
+        │
+        ├── PostgreSQL (RLS)
+        ├── Redis / BullMQ
+        └── Cloudflare R2
+
+apps/web (Next.js) — Inbox · CRM · Bot · Social · Analytics · Admin
 ```
 
 ## Modules du cœur

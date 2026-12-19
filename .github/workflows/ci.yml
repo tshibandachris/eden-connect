@@ -1,0 +1,48 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    name: Migrations + isolation RLS
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: eden_connect
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/eden_connect
+    steps:
+      - uses: actions/checkout@v4
+      - name: Appliquer les migrations
+        run: bash scripts/migrate.sh
+      - name: Tests d'isolation multi-tenant
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Rejouer les migrations (idempotence du runner)
+        run: bash scripts/migrate.sh
+
+  hygiene:
+    name: Hygiène du dépôt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aucun fichier de secret versionné
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "Fichier .env versionné"; exit 1; fi
+          if git ls-files | grep -E '\.(pem|key)$'; then echo "Clé privée versionnée"; exit 1; fi
+      - name: Migrations numérotées et uniques
+        run: |
+          ls infrastructure/migrations/*.sql | xargs -n1 basename | grep -Evq '^[0-9]{4}_[a-z0-9_]+\.sql$' && { echo "Nom de migration invalide"; exit 1; } || true
+          test "$(ls infrastructure/migrations | cut -c1-4 | sort | uniq -d | wc -l)" = "0"
