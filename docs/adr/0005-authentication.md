@@ -12,7 +12,7 @@
 
 ## Conséquences
 - L'API doit valider l'identité avant toute opération métier et synchroniser uniquement une adresse e-mail vérifiée.
-- Les opérations métier sont exécutées dans une transaction PostgreSQL qui pose le contexte utilisateur et tenant avec `SET LOCAL` / `set_config(..., true)`.
+- L’API se connecte avec le rôle dédié `eden_api` (`LOGIN`, `NOINHERIT`, `NOBYPASSRLS`), membre de `eden_app`. Chaque requête métier ouvre une transaction et exécute `SET LOCAL ROLE eden_app` avant toute requête, puis pose le contexte utilisateur et tenant avec `set_config(..., true)`. Le mot de passe de `eden_api` est provisionné hors migration via un gestionnaire de secrets ; aucun mot de passe n’est stocké dans Git.
 - La révocation d'une adhésion doit être vérifiée en base et prend effet sans attendre l'expiration du JWT.
 - Les clés JWKS sont mises en cache avec une durée bornée et une stratégie de rafraîchissement pour la rotation.
 - L'URL du projet Supabase dédié et les secrets d'envoi d'e-mails restent des paramètres d'environnement ; ils ne sont pas committés.
