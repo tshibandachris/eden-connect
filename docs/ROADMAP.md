@@ -22,8 +22,8 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 | ADR | `docs/adr/` (9) | 7 Accepted, 2 Proposed (0005 auth, 0008 infra) |
 | Schéma PostgreSQL initial + RLS | `infrastructure/migrations/0001_init.sql` | Appliqué et testé sur PostgreSQL 16 (local) |
 | Stratégie de migration | `scripts/migrate.sh`, `CONTRIBUTING.md` | Testée (idempotente) |
-| Tests d'isolation | `tests/security/rls_isolation.sql` | 9 groupes passent ; test de mutation (RLS désactivée) échoue comme attendu |
-| CI de base | `.github/workflows/ci.yml` | Syntaxe validée localement ; **première exécution GitHub à constater** |
+| Tests d'isolation | `tests/security/rls_isolation.sql` | 11 groupes passent, y compris sous un propriétaire non-superuser ; tests de mutation échouent comme attendu |
+| CI de base | `.github/workflows/ci.yml` | Verte (run n°1) ; renforcée pour migrer avec un propriétaire non-superuser |
 | Conventions de code | `CONTRIBUTING.md`, `.editorconfig` | Rédigé |
 | Environnements | `docker-compose.yml`, `.env.example`, `DEPLOYMENT.md` | Dev prêt ; staging/prod non créés |
 
@@ -34,4 +34,8 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 ## Preuves de validation
 | Lot | SHA | Tests exécutés | CI |
 |---|---|---|---|
-| 0 | _à compléter après le premier push_ | DB-01 à DB-09 en local | _à constater_ |
+| 0 | `accd22f` (état initial) | DB-01 à DB-09 | Verte (run n°1) |
+| 0 (audit) | voir PR de correction | DB-01 à DB-11, migration sous propriétaire non-superuser | à constater sur la PR |
+
+## Audit du Lot 0 (19 déc. 2026)
+Trois défauts, invisibles tant que la CI migrait en superuser, corrigés : (1) la migration échouait sous un propriétaire non-superuser (données de référence insérées après l'activation de la RLS) ; (2) `resolve_channel()` ne renvoyait aucune ligne sous ce même propriétaire ; (3) un membre pouvait recevoir le rôle personnalisé d'un autre tenant. S'y ajoutent : `resolve_channel()` retiré à `eden_app`, colonne `signature_valid` supprimée (événements non signés jamais persistés).

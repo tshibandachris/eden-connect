@@ -22,15 +22,23 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s
           --health-timeout 5s --health-retries 10
     env:
+      # superuser : uniquement pour le jeu de données des tests (contourne la RLS)
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/eden_connect
+      # propriétaire NON-superuser : comme en production, la RLS forcée s'applique aux migrations
+      DATABASE_URL_MIGRATOR: postgres://eden_migrator:migrator@localhost:5432/eden_connect
     steps:
       - uses: actions/checkout@v4
-      - name: Appliquer les migrations
-        run: bash scripts/migrate.sh
+      - name: Créer le rôle propriétaire non-superuser
+        run: |
+          psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE eden_migrator LOGIN PASSWORD 'migrator' CREATEROLE" \
+            -c "ALTER DATABASE eden_connect OWNER TO eden_migrator"
+      - name: Appliquer les migrations (propriétaire non-superuser)
+        run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
       - name: Tests d'isolation multi-tenant
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
       - name: Rejouer les migrations (idempotence du runner)
-        run: bash scripts/migrate.sh
+        run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
 
   hygiene:
     name: Hygiène du dépôt

@@ -11,6 +11,8 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 6. Montants en `bigint` + devise ; taux figé sur la facture (ADR-0007).
 7. Un compte externe (`provider`, `external_account_id`) n'appartient qu'à un tenant.
 8. Une seule conversation non close par identité de contact.
+9. `memberships.role_id` : rôle système ou rôle du même tenant, garanti par le déclencheur `memberships_role_check` (une FK composite est impossible car les rôles système ont `tenant_id` NULL).
+10. Les migrations s'exécutent avec un propriétaire **non-superuser** (la CI le vérifie) ; les données de référence sont insérées avant l'activation de la RLS.
 
 ## Tables (migration 0001)
 - **Identité :** `tenants`, `users`, `memberships`, `roles`, `permissions`, `role_permissions`, `membership_permission_overrides`
@@ -24,8 +26,9 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 |---|---|---|
 | propriétaire / `eden_migrator` | migrations | jamais utilisé à l'exécution |
 | `eden_app` | API | NOBYPASSRLS, contexte tenant obligatoire |
-| `eden_worker` | workers | NOBYPASSRLS ; lit `webhook_events` sans contexte, puis pose le contexte du tenant résolu |
+| `eden_worker` | workers | NOBYPASSRLS ; lit `webhook_events` de **tous** les tenants (exposition assumée, à surveiller), puis pose le contexte du tenant résolu |
 | `eden_ingest` | réception des webhooks | INSERT seul sur `webhook_events` + `resolve_channel()` ; aucun accès métier |
+| `eden_resolver` | propriétaire de `resolve_channel()` | SELECT sur 5 colonnes de `channels` via une politique dédiée ; la RLS forcée s'applique aussi au propriétaire d'une fonction `SECURITY DEFINER` |
 
 ## Limites connues du schéma initial (à traiter dans les lots indiqués)
 - Partitionnement de `messages` / `webhook_events` : à évaluer selon la volumétrie (Lot 3+).

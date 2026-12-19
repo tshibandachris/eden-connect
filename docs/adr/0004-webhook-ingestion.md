@@ -3,7 +3,7 @@
 
 ## Décision
 Réception (synchrone, rapide) :
-1. Conserver le **corps brut**, vérifier la signature (HMAC-SHA256 avec le secret de l'application) puis le challenge de souscription.
+1. Conserver le **corps brut**, vérifier la signature (HMAC-SHA256 avec le secret de l'application) puis le challenge de souscription. Un événement à signature invalide est rejeté (401) et **jamais persisté** (seulement compté en métrique) : sinon un tiers pourrait « réserver » un identifiant d'événement et faire rejeter le vrai comme doublon.
 2. Insérer dans `webhook_events` via le rôle `eden_ingest` ; contrainte unique `(provider, external_event_id)` pour l'idempotence.
 3. Répondre 200 puis publier le traitement sur BullMQ.
 

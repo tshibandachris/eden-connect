@@ -15,6 +15,9 @@ INSERT INTO contacts (id, tenant_id, display_name, phone_e164) VALUES
 INSERT INTO contact_identities (id, tenant_id, contact_id, channel_id, external_id) VALUES
   ('aaaaaaaa-3000-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','aaaaaaaa-2000-0000-0000-000000000001','aaaaaaaa-1000-0000-0000-000000000001','wa_a'),
   ('bbbbbbbb-3000-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','bbbbbbbb-2000-0000-0000-000000000002','bbbbbbbb-1000-0000-0000-000000000002','wa_b');
+INSERT INTO users (id, auth_subject, email) VALUES ('cccccccc-0000-0000-0000-000000000001','sub-1','agent@example.com');
+INSERT INTO roles (id, tenant_id, code, name) VALUES
+  ('bbbbbbbb-9000-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','custom_b','Rôle perso B');
 
 -- T1 : sans contexte tenant, aucune ligne visible (fail-closed)
 SET LOCAL ROLE eden_app;
@@ -93,12 +96,12 @@ DO $$ DECLARE t uuid; BEGIN
 END $$;
 
 -- T9 : idempotence des webhooks (même événement reçu deux fois)
-INSERT INTO webhook_events (provider, external_event_id, signature_valid, payload)
-VALUES ('whatsapp','evt-1', true, '{}');
+INSERT INTO webhook_events (provider, external_event_id, payload)
+VALUES ('whatsapp','evt-1', '{}');
 DO $$ BEGIN
   BEGIN
-    INSERT INTO webhook_events (provider, external_event_id, signature_valid, payload)
-    VALUES ('whatsapp','evt-1', true, '{}');
+    INSERT INTO webhook_events (provider, external_event_id, payload)
+    VALUES ('whatsapp','evt-1', '{}');
     RAISE EXCEPTION 'T9 FAIL: doublon accepté';
   EXCEPTION WHEN unique_violation THEN NULL;
   END;
@@ -112,6 +115,32 @@ DO $$ BEGIN
   END;
 END $$;
 
+RESET ROLE;
+
+-- T10 : un membre du tenant A ne peut pas recevoir le rôle personnalisé du tenant B
+SET LOCAL ROLE eden_app;
+SELECT set_config('app.tenant_id','aaaaaaaa-0000-0000-0000-000000000001', true);
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO memberships (tenant_id, user_id, role_id)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','cccccccc-0000-0000-0000-000000000001','bbbbbbbb-9000-0000-0000-000000000002');
+    RAISE EXCEPTION 'T10 FAIL: rôle inter-tenant accepté';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  -- un rôle système reste utilisable
+  INSERT INTO memberships (tenant_id, user_id, role_id)
+  SELECT 'aaaaaaaa-0000-0000-0000-000000000001','cccccccc-0000-0000-0000-000000000001', id
+  FROM roles WHERE code = 'sales_agent' AND tenant_id IS NULL;
+END $$;
+
+-- T11 : l'API ne peut pas appeler resolve_channel (énumération des comptes externes)
+DO $$ BEGIN
+  BEGIN
+    PERFORM * FROM app.resolve_channel('whatsapp','PHONE_A');
+    RAISE EXCEPTION 'T11 FAIL: eden_app résout les canaux';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
 RESET ROLE;
 \echo 'RLS isolation: TOUS LES TESTS PASSENT'
 ROLLBACK;
