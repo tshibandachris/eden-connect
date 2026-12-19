@@ -154,13 +154,16 @@ BEGIN
     RAISE EXCEPTION 'Rôle système company_admin absent';
   END IF;
 
-  INSERT INTO public.tenants (name, slug, default_currency)
-  VALUES (btrim(p_name), p_slug, p_default_currency)
-  RETURNING id INTO v_tenant_id;
+  -- IDs générés dans la fonction : INSERT ... RETURNING exigerait une policy SELECT
+  -- supplémentaire sur les tables d'identité, inutile au rôle technique.
+  v_tenant_id := gen_random_uuid();
+  v_membership_id := gen_random_uuid();
 
-  INSERT INTO public.memberships (tenant_id, user_id, role_id, status)
-  VALUES (v_tenant_id, v_user_id, v_owner_role_id, 'active')
-  RETURNING id INTO v_membership_id;
+  INSERT INTO public.tenants (id, name, slug, default_currency)
+  VALUES (v_tenant_id, btrim(p_name), p_slug, p_default_currency);
+
+  INSERT INTO public.memberships (id, tenant_id, user_id, role_id, status)
+  VALUES (v_membership_id, v_tenant_id, v_user_id, v_owner_role_id, 'active');
 
   INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id)
   VALUES (v_tenant_id, v_user_id, 'tenant.created', 'tenant', v_tenant_id::text);
