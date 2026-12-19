@@ -56,6 +56,8 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | HTTP-07 | Auth | JWT expiré, issuer incorrect et kid JWKS inconnu rejetés en 401 | 1 | PASS — CI #97 |
 | HTTP-08 | Invitations | Deux acceptations concurrentes du même jeton : exactement une réussit | 1 | PASS — CI #97 |
 | HTTP-09 | RBAC | members.manage sans tenant.manage ne peut inviter/promouvoir un rôle élevé | 1 | PASS — CI #97 |
+| HTTP-10 | Auth | Rotation JWKS à chaud : nouvelle clé/kid acceptée après rafraîchissement | 1 | en CI |
+| HTTP-11 | Auth | Timeout du fournisseur JWKS : réponse 503, pas de faux 401 | 1 | en CI |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
 | MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
