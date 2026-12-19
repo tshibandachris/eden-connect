@@ -1,0 +1,214 @@
+import 'reflect-metadata';
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { generateKeyPair, exportJWK, SignJWT } from 'jose';
+import { NestFactory } from '@nestjs/core';
+import { Pool } from 'pg';
+import { AppModule } from '../dist/app.module.js';
+
+let app;
+let server;
+let adminPool;
+let baseUrl;
+let privateKey;
+let issuer;
+let salesAgentRoleId;
+let analystRoleId;
+let companyAdminRoleId;
+const suffix = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+const ownerEmail = `owner-${suffix}@example.invalid`;
+const inviteeEmail = `member-${suffix}@example.invalid`;
+const outsiderEmail = `outsider-${suffix}@example.invalid`;
+const tenantSlugs = [`api-it-${suffix}`, `api-outsider-${suffix}`];
+
+async function tokenFor({ sub, email, name = 'Integration User', emailVerified = true, audience = 'authenticated', expires = '5m' }) {
+  return new SignJWT({ email, email_verified: emailVerified, name })
+    .setProtectedHeader({ alg: 'ES256', kid: 'eden-it-key' })
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setSubject(sub)
+    .setIssuedAt()
+    .setExpirationTime(expires)
+    .sign(privateKey);
+}
+
+async function call(method, path, token, body) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const raw = await response.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
+  return { status: response.status, data };
+}
+
+before(async () => {
+  if (!process.env.DATABASE_URL || !process.env.TEST_ADMIN_DATABASE_URL) {
+    throw new Error('DATABASE_URL and TEST_ADMIN_DATABASE_URL are required');
+  }
+
+  const { publicKey, privateKey: signingKey } = await generateKeyPair('ES256');
+  privateKey = signingKey;
+  const jwk = await exportJWK(publicKey);
+  const jwks = { keys: [{ ...jwk, kid: 'eden-it-key', alg: 'ES256', use: 'sig' }] };
+
+  server = createServer((req, res) => {
+    if (req.url === '/jwks') {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' });
+      res.end(JSON.stringify(jwks));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const jwksAddress = server.address();
+  if (!jwksAddress || typeof jwksAddress === 'string') throw new Error('JWKS server did not bind');
+  issuer = `http://127.0.0.1:${jwksAddress.port}/issuer`;
+
+  process.env.NODE_ENV = 'test';
+  process.env.OIDC_ISSUER = issuer;
+  process.env.OIDC_AUDIENCE = 'authenticated';
+  process.env.OIDC_JWKS_URI = `http://127.0.0.1:${jwksAddress.port}/jwks`;
+
+  adminPool = new Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL });
+  const roles = await adminPool.query(
+    `SELECT code, id FROM public.roles WHERE tenant_id IS NULL AND code = ANY($1::text[])`,
+    [['sales_agent', 'analyst', 'company_admin']],
+  );
+  const roleMap = new Map(roles.rows.map((row) => [row.code, row.id]));
+  salesAgentRoleId = roleMap.get('sales_agent');
+  analystRoleId = roleMap.get('analyst');
+  companyAdminRoleId = roleMap.get('company_admin');
+  assert.ok(salesAgentRoleId && analystRoleId && companyAdminRoleId, 'system roles must exist');
+
+  app = await NestFactory.create(AppModule, { logger: false });
+  app.setGlobalPrefix('v1');
+  await app.listen(0, '127.0.0.1');
+  const address = app.getHttpServer().address();
+  if (!address || typeof address === 'string') throw new Error('API server did not bind');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+after(async () => {
+  if (app) await app.close();
+  if (adminPool) {
+    try {
+      await adminPool.query(
+        `DELETE FROM public.audit_logs
+         WHERE tenant_id IN (SELECT id FROM public.tenants WHERE slug::text = ANY($1::text[]))`,
+        [tenantSlugs],
+      );
+      await adminPool.query('DELETE FROM public.tenants WHERE slug::text = ANY($1::text[])', [tenantSlugs]);
+      await adminPool.query(
+        'DELETE FROM public.users WHERE email::text = ANY($1::text[])',
+        [[ownerEmail, inviteeEmail, outsiderEmail]],
+      );
+    } finally {
+      await adminPool.end();
+    }
+  }
+  if (server) await new Promise((resolve) => server.close(resolve));
+});
+
+test('API HTTP: invitations, rôles, révocation, réactivation et isolation tenant', async () => {
+  const ownerToken = await tokenFor({ sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner' });
+  const inviteeToken = await tokenFor({ sub: `member-${suffix}`, email: inviteeEmail, name: 'Member' });
+  const outsiderToken = await tokenFor({ sub: `outsider-${suffix}`, email: outsiderEmail, name: 'Outsider' });
+
+  const created = await call('POST', '/v1/tenants', ownerToken, {
+    name: 'API Integration Tenant',
+    slug: tenantSlugs[0],
+    defaultCurrency: 'USD',
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const tenantId = created.data.tenantId;
+  const ownerMembershipId = created.data.membershipId;
+  assert.ok(tenantId && ownerMembershipId);
+
+  const invite = await call('POST', `/v1/tenants/${tenantId}/members/invitations`, ownerToken, {
+    email: inviteeEmail,
+    roleId: salesAgentRoleId,
+  });
+  assert.equal(invite.status, 201, JSON.stringify(invite.data));
+  assert.equal(typeof invite.data.invitationToken, 'string');
+  assert.equal(invite.data.invitationToken.length, 43);
+
+  const accepted = await call('POST', '/v1/invitations/accept', inviteeToken, {
+    token: invite.data.invitationToken,
+  });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
+  const memberId = accepted.data.membershipId;
+  assert.ok(memberId);
+
+  const memberList = await call('GET', `/v1/tenants/${tenantId}/members`, ownerToken);
+  assert.equal(memberList.status, 200, JSON.stringify(memberList.data));
+  assert.equal(memberList.data.members.length, 2);
+
+  const forbiddenList = await call('GET', `/v1/tenants/${tenantId}/members`, inviteeToken);
+  assert.equal(forbiddenList.status, 403);
+
+  const deniedInvite = await call('POST', `/v1/tenants/${tenantId}/members/invitations`, inviteeToken, {
+    email: `blocked-${suffix}@example.invalid`,
+    roleId: salesAgentRoleId,
+  });
+  assert.equal(deniedInvite.status, 403);
+
+  const lastAdminDowngrade = await call(
+    'PATCH',
+    `/v1/tenants/${tenantId}/members/${ownerMembershipId}/role`,
+    ownerToken,
+    { roleId: salesAgentRoleId },
+  );
+  assert.equal(lastAdminDowngrade.status, 409);
+
+  const selfRevoke = await call('DELETE', `/v1/tenants/${tenantId}/members/${ownerMembershipId}`, ownerToken);
+  assert.equal(selfRevoke.status, 409);
+
+  const changed = await call(
+    'PATCH',
+    `/v1/tenants/${tenantId}/members/${memberId}/role`,
+    ownerToken,
+    { roleId: analystRoleId },
+  );
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+
+  const revoked = await call('DELETE', `/v1/tenants/${tenantId}/members/${memberId}`, ownerToken);
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.data));
+
+  const reactivated = await call('POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, ownerToken);
+  assert.equal(reactivated.status, 201, JSON.stringify(reactivated.data));
+
+  const outsiderTenant = await call('POST', '/v1/tenants', outsiderToken, {
+    name: 'Outsider Tenant',
+    slug: tenantSlugs[1],
+    defaultCurrency: 'CDF',
+  });
+  assert.equal(outsiderTenant.status, 201, JSON.stringify(outsiderTenant.data));
+
+  const idor = await call('GET', `/v1/tenants/${outsiderTenant.data.tenantId}/members`, ownerToken);
+  assert.equal(idor.status, 403);
+
+  const unverifiedToken = await tokenFor({
+    sub: `unverified-${suffix}`,
+    email: `unverified-${suffix}@example.invalid`,
+    emailVerified: false,
+  });
+  const unverified = await call('GET', '/v1/tenants', unverifiedToken);
+  assert.equal(unverified.status, 401);
+
+  const wrongAudience = await tokenFor({
+    sub: `wrong-audience-${suffix}`,
+    email: `wrong-audience-${suffix}@example.invalid`,
+    audience: 'wrong-audience',
+  });
+  const rejectedAudience = await call('GET', '/v1/tenants', wrongAudience);
+  assert.equal(rejectedAudience.status, 401);
+});
