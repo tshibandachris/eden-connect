@@ -47,8 +47,11 @@ class JwtGuard implements CanActivate {
       req.user = this.toUser(payload);
       return true;
     } catch (error) {
-      if (error instanceof errors.JWKSNoMatchingKey || error instanceof errors.JWKSTimeout) {
+      if (error instanceof errors.JWKSTimeout) {
         throw new ServiceUnavailableException('Identity provider keys temporarily unavailable');
+      }
+      if (error instanceof errors.JWKSNoMatchingKey) {
+        throw new UnauthorizedException('Unknown signing key');
       }
       if (error instanceof UnauthorizedException) throw error;
       throw new UnauthorizedException('Invalid or expired access token');
