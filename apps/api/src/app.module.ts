@@ -1,14 +1,18 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Req, Body, Param,
+  BadRequestException, ConflictException, ForbiddenException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Patch, Delete, Req, Body, Param,
   ServiceUnavailableException, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 import type { JWTPayload } from 'jose';
 import { Pool, PoolClient } from 'pg';
 import type { Request } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
 
 interface AuthenticatedUser { sub: string; email: string; email_verified: true; name?: string; }
 type AuthRequest = Request & { user?: AuthenticatedUser };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Injectable()
 class JwtGuard implements CanActivate {
@@ -55,7 +59,7 @@ class JwtGuard implements CanActivate {
     if (typeof p.sub !== 'string' || p.sub.length < 1 || p.sub.length > 255) {
       throw new UnauthorizedException('Invalid token subject');
     }
-    if (typeof p.email !== 'string' || p.email.length > 320 || !p.email.includes('@') || p.email_verified !== true) {
+    if (typeof p.email !== 'string' || p.email.length > 320 || !EMAIL_RE.test(p.email) || p.email_verified !== true) {
       throw new UnauthorizedException('A verified email is required');
     }
     const user: AuthenticatedUser = { sub: p.sub, email: p.email, email_verified: true };
@@ -113,6 +117,62 @@ class DatabaseService {
       return work(client, id);
     });
   }
+
+  async requirePermission(client: PoolClient, userId: string, permission: string): Promise<void> {
+    const result = await client.query<{ allowed: boolean }>(`
+      SELECT (
+        EXISTS (
+          SELECT 1
+          FROM public.memberships m
+          JOIN public.role_permissions rp ON rp.role_id = m.role_id
+          WHERE m.tenant_id = app.current_tenant_id()
+            AND m.user_id = $1 AND m.status = 'active'
+            AND rp.permission_code = $2
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM public.memberships m
+          JOIN public.membership_permission_overrides o
+            ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+          WHERE m.tenant_id = app.current_tenant_id()
+            AND m.user_id = $1 AND m.status = 'active'
+            AND o.permission_code = $2 AND o.effect = 'grant'
+        )
+      ) AND NOT EXISTS (
+        SELECT 1
+        FROM public.memberships m
+        JOIN public.membership_permission_overrides o
+          ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+        WHERE m.tenant_id = app.current_tenant_id()
+          AND m.user_id = $1 AND m.status = 'active'
+          AND o.permission_code = $2 AND o.effect = 'deny'
+      ) AS allowed
+    `, [userId, permission]);
+    if (result.rows[0]?.allowed !== true) throw new ForbiddenException('Permission required: ' + permission);
+  }
+
+  async lockTenantMemberships(client: PoolClient, tenantId: string): Promise<void> {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [tenantId]);
+  }
+
+  async preventLastAdminRemoval(client: PoolClient, tenantId: string, membershipId: string): Promise<void> {
+    const target = await client.query<{ role_code: string }>(`
+      SELECT r.code AS role_code
+      FROM public.memberships m JOIN public.roles r ON r.id = m.role_id
+      WHERE m.tenant_id = $1 AND m.id = $2 AND m.status = 'active'
+      FOR UPDATE OF m
+    `, [tenantId, membershipId]);
+    if (target.rowCount !== 1) throw new BadRequestException('Active membership not found');
+    if (target.rows[0].role_code !== 'company_admin') return;
+    const count = await client.query<{ count: string }>(`
+      SELECT count(*)::text AS count
+      FROM public.memberships m JOIN public.roles r ON r.id = m.role_id
+      WHERE m.tenant_id = $1 AND m.status = 'active' AND r.code = 'company_admin'
+    `, [tenantId]);
+    if (Number(count.rows[0]?.count ?? 0) <= 1) {
+      throw new ConflictException('The last company administrator cannot be removed or downgraded');
+    }
+  }
 }
 
 @Controller('auth')
@@ -146,46 +206,41 @@ class TenantController {
   @Get(':tenantId/permissions')
   permissions(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
     if (!req.user) throw new UnauthorizedException();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
-      throw new BadRequestException('Invalid tenant ID');
-    }
-    return this.db.withTenant(req.user, tenantId, async (client) => {
+    if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       const result = await client.query<{ code: string }>(`
         SELECT p.code
         FROM public.permissions p
         WHERE (
           EXISTS (
-            SELECT 1
-            FROM public.memberships m
+            SELECT 1 FROM public.memberships m
             JOIN public.role_permissions rp ON rp.role_id = m.role_id
             WHERE m.tenant_id = app.current_tenant_id()
-              AND m.user_id = app.current_user_id()
-              AND m.status = 'active'
+              AND m.user_id = app.current_user_id() AND m.status = 'active'
               AND rp.permission_code = p.code
           )
           OR EXISTS (
-            SELECT 1
-            FROM public.memberships m
+            SELECT 1 FROM public.memberships m
             JOIN public.membership_permission_overrides o
               ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
             WHERE m.tenant_id = app.current_tenant_id()
-              AND m.user_id = app.current_user_id()
-              AND m.status = 'active'
+              AND m.user_id = app.current_user_id() AND m.status = 'active'
               AND o.permission_code = p.code AND o.effect = 'grant'
           )
         )
         AND NOT EXISTS (
-          SELECT 1
-          FROM public.memberships m
+          SELECT 1 FROM public.memberships m
           JOIN public.membership_permission_overrides o
             ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
           WHERE m.tenant_id = app.current_tenant_id()
-            AND m.user_id = app.current_user_id()
-            AND m.status = 'active'
+            AND m.user_id = app.current_user_id() AND m.status = 'active'
             AND o.permission_code = p.code AND o.effect = 'deny'
         )
         ORDER BY p.code
       `);
+      await this.db.requirePermission(client, userId, 'tenant.manage').catch((error) => {
+        if (!(error instanceof ForbiddenException)) throw error;
+      });
       return { tenantId, permissions: result.rows.map((row) => row.code) };
     });
   }
@@ -193,27 +248,21 @@ class TenantController {
   @Post(':tenantId/select')
   select(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
     if (!req.user) throw new UnauthorizedException();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
-      throw new BadRequestException('Invalid tenant ID');
-    }
+    if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
     return this.db.withTenant(req.user, tenantId, async () => ({ selectedTenantId: tenantId }));
   }
 
   @Post()
   create(@Req() req: AuthRequest, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      throw new BadRequestException('Invalid tenant payload');
-    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid tenant payload');
     const input = body as Record<string, unknown>;
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     const slug = typeof input.slug === 'string' ? input.slug.trim() : '';
     const currency = input.defaultCurrency === undefined ? 'USD' : input.defaultCurrency;
     if (name.length < 2 || name.length > 120 ||
         !/^[a-z0-9]([a-z0-9-]{1,46}[a-z0-9])?$/.test(slug) ||
-        (currency !== 'USD' && currency !== 'CDF')) {
-      throw new BadRequestException('Invalid tenant fields');
-    }
+        (currency !== 'USD' && currency !== 'CDF')) throw new BadRequestException('Invalid tenant fields');
     return this.db.withIdentity(req.user, async (client) => {
       const result = await client.query<{ tenant_id: string; membership_id: string }>(
         'SELECT tenant_id, membership_id FROM app.create_tenant_for_current_user($1, $2, $3)',
@@ -226,8 +275,240 @@ class TenantController {
   }
 }
 
+@Controller('tenants/:tenantId/members')
+@UseGuards(JwtGuard)
+class MemberController {
+  constructor(private readonly db: DatabaseService) {}
+
+  @Get()
+  list(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const result = await client.query(`
+        SELECT m.id AS membership_id, m.user_id, u.email, u.full_name,
+               m.role_id, r.code AS role_code, r.name AS role_name,
+               m.status, m.created_at
+        FROM public.memberships m
+        JOIN public.users u ON u.id = m.user_id
+        JOIN public.roles r ON r.id = m.role_id
+        WHERE m.tenant_id = app.current_tenant_id()
+        ORDER BY u.email
+      `);
+      return { members: result.rows };
+    });
+  }
+
+  @Post('invitations')
+  invite(@Req() req: AuthRequest, @Param('tenantId') tenantId: string, @Body() body: unknown) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid invitation payload');
+    const input = body as Record<string, unknown>;
+    const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+    const roleId = typeof input.roleId === 'string' ? input.roleId : '';
+    if (!EMAIL_RE.test(email) || email.length > 320 || !UUID_RE.test(roleId)) {
+      throw new BadRequestException('A valid email and roleId are required');
+    }
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(token, 'utf8').digest();
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const role = await client.query<{ id: string }>(
+        'SELECT id FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
+        [roleId],
+      );
+      if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
+      const existing = await client.query<{ status: string }>(`
+        SELECT m.status FROM public.memberships m
+        JOIN public.users u ON u.id = m.user_id
+        WHERE m.tenant_id = app.current_tenant_id() AND u.email = $1
+      `, [email]);
+      if (existing.rowCount) throw new ConflictException('This user already has a membership; use membership management');
+      await client.query(`
+        UPDATE public.tenant_invitations SET revoked_at = now()
+        WHERE tenant_id = app.current_tenant_id() AND email = $1
+          AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()
+      `, [email]);
+      const result = await client.query<{ id: string; expires_at: string }>(`
+        INSERT INTO public.tenant_invitations
+          (tenant_id, email, role_id, token_hash, invited_by_membership_id, expires_at)
+        VALUES (
+          app.current_tenant_id(), $1, $2, $3,
+          (SELECT id FROM public.memberships WHERE tenant_id = app.current_tenant_id()
+             AND user_id = app.current_user_id() AND status = 'active'),
+          now() + interval '7 days'
+        )
+        RETURNING id, expires_at
+      `, [email, roleId, tokenHash]);
+      const invitation = result.rows[0];
+      await client.query(`
+        INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
+        VALUES (app.current_tenant_id(), $1, 'membership.invitation.created',
+                'invitation', $2, jsonb_build_object('email', $3, 'role_id', $4))
+      `, [userId, invitation.id, email, roleId]);
+      return {
+        invitationId: invitation.id,
+        email,
+        expiresAt: invitation.expires_at,
+        invitationToken: token,
+        tokenNotice: 'Ce jeton est affiché une seule fois. Transmettez-le au destinataire par un canal sûr.',
+      };
+    });
+  }
+
+  @Get('invitations')
+  invitations(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const result = await client.query(`
+        SELECT i.id, i.email, i.role_id, r.code AS role_code, i.expires_at,
+               i.accepted_at, i.revoked_at, i.created_at
+        FROM public.tenant_invitations i
+        JOIN public.roles r ON r.id = i.role_id
+        WHERE i.tenant_id = app.current_tenant_id()
+        ORDER BY i.created_at DESC
+      `);
+      return { invitations: result.rows };
+    });
+  }
+
+  @Delete('invitations/:invitationId')
+  revokeInvitation(@Req() req: AuthRequest, @Param('tenantId') tenantId: string,
+    @Param('invitationId') invitationId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId) || !UUID_RE.test(invitationId)) throw new BadRequestException('Invalid identifier');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const result = await client.query(`
+        UPDATE public.tenant_invitations SET revoked_at = now()
+        WHERE id = $1 AND tenant_id = app.current_tenant_id()
+          AND accepted_at IS NULL AND revoked_at IS NULL
+        RETURNING id, email
+      `, [invitationId]);
+      if (result.rowCount !== 1) throw new BadRequestException('Pending invitation not found');
+      await client.query(`
+        INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
+        VALUES (app.current_tenant_id(), $1, 'membership.invitation.revoked',
+                'invitation', $2, jsonb_build_object('email', $3))
+      `, [userId, invitationId, result.rows[0].email]);
+      return { revoked: true, invitationId };
+    });
+  }
+
+  @Patch(':membershipId/role')
+  changeRole(@Req() req: AuthRequest, @Param('tenantId') tenantId: string,
+    @Param('membershipId') membershipId: string, @Body() body: unknown) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId) || !UUID_RE.test(membershipId)) throw new BadRequestException('Invalid identifier');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid role payload');
+    const roleId = (body as Record<string, unknown>).roleId;
+    if (typeof roleId !== 'string' || !UUID_RE.test(roleId)) throw new BadRequestException('Valid roleId required');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      await this.db.lockTenantMemberships(client, tenantId);
+      const role = await client.query<{ id: string }>(
+        'SELECT id FROM public.roles WHERE id = $1 AND (tenant_id IS NULL OR tenant_id = app.current_tenant_id())',
+        [roleId],
+      );
+      if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
+      await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
+      const result = await client.query<{ role_id: string }>(`
+        UPDATE public.memberships SET role_id = $1
+        WHERE id = $2 AND tenant_id = app.current_tenant_id() AND status = 'active'
+        RETURNING role_id
+      `, [roleId, membershipId]);
+      if (result.rowCount !== 1) throw new BadRequestException('Active membership not found');
+      await client.query(`
+        INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id, metadata)
+        VALUES (app.current_tenant_id(), $1, 'membership.role.updated',
+                'membership', $2, jsonb_build_object('role_id', $3))
+      `, [userId, membershipId, roleId]);
+      return { membershipId, roleId };
+    });
+  }
+
+  @Post(':membershipId/reactivate')
+  reactivate(@Req() req: AuthRequest, @Param('tenantId') tenantId: string,
+    @Param('membershipId') membershipId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId) || !UUID_RE.test(membershipId)) throw new BadRequestException('Invalid identifier');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const result = await client.query(`
+        UPDATE public.memberships SET status = 'active'
+        WHERE id = $1 AND tenant_id = app.current_tenant_id() AND status = 'disabled'
+        RETURNING id
+      `, [membershipId]);
+      if (result.rowCount !== 1) throw new BadRequestException('Disabled membership not found');
+      await client.query(`
+        INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id)
+        VALUES (app.current_tenant_id(), $1, 'membership.reactivated', 'membership', $2)
+      `, [userId, membershipId]);
+      return { reactivated: true, membershipId };
+    });
+  }
+
+  @Delete(':membershipId')
+  revokeMembership(@Req() req: AuthRequest, @Param('tenantId') tenantId: string,
+    @Param('membershipId') membershipId: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!UUID_RE.test(tenantId) || !UUID_RE.test(membershipId)) throw new BadRequestException('Invalid identifier');
+    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+      await this.db.requirePermission(client, userId, 'members.manage');
+      const self = await client.query(
+        'SELECT 1 FROM public.memberships WHERE id = $1 AND user_id = $2 AND tenant_id = app.current_tenant_id()',
+        [membershipId, userId],
+      );
+      if (self.rowCount) throw new ConflictException('You cannot revoke your own membership');
+      await this.db.lockTenantMemberships(client, tenantId);
+      await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
+      const result = await client.query(`
+        UPDATE public.memberships SET status = 'disabled'
+        WHERE id = $1 AND tenant_id = app.current_tenant_id() AND status = 'active'
+        RETURNING id
+      `, [membershipId]);
+      if (result.rowCount !== 1) throw new BadRequestException('Active membership not found');
+      await client.query(`
+        INSERT INTO public.audit_logs (tenant_id, actor_user_id, action, target_type, target_id)
+        VALUES (app.current_tenant_id(), $1, 'membership.disabled', 'membership', $2)
+      `, [userId, membershipId]);
+      return { revoked: true, membershipId };
+    });
+  }
+}
+
+@Controller('invitations')
+@UseGuards(JwtGuard)
+class InvitationAcceptanceController {
+  constructor(private readonly db: DatabaseService) {}
+
+  @Post('accept')
+  accept(@Req() req: AuthRequest, @Body() body: unknown) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid invitation payload');
+    const token = (body as Record<string, unknown>).token;
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      throw new BadRequestException('Invalid invitation token');
+    }
+    const tokenHash = createHash('sha256').update(token, 'utf8').digest();
+    return this.db.withIdentity(req.user, async (client) => {
+      const result = await client.query<{ tenant_id: string; membership_id: string }>(
+        'SELECT tenant_id, membership_id FROM app.accept_tenant_invitation($1)',
+        [tokenHash],
+      );
+      const row = result.rows[0];
+      if (!row) throw new Error('Invitation acceptance returned no membership');
+      return { accepted: true, tenantId: row.tenant_id, membershipId: row.membership_id };
+    });
+  }
+}
+
 @Module({
-  controllers: [AuthController, TenantController],
+  controllers: [AuthController, TenantController, MemberController, InvitationAcceptanceController],
   providers: [DatabaseService, JwtGuard],
 })
 export class AppModule {}
