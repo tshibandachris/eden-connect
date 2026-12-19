@@ -18,7 +18,14 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
       RAISE EXCEPTION 'Rôle technique requis absent : %', role_name;
     END IF;
-    EXECUTE format('ALTER ROLE %I NOLOGIN NOBYPASSRLS', role_name);
+    -- Un propriétaire CREATEROLE non-superuser ne peut pas modifier BYPASSRLS.
+    -- Les rôles non conformes font échouer la migration : réparation DBA explicite requise.
+    IF EXISTS (
+      SELECT 1 FROM pg_catalog.pg_roles
+      WHERE rolname = role_name AND (rolcanlogin OR rolbypassrls)
+    ) THEN
+      RAISE EXCEPTION 'Rôle technique % doit être NOLOGIN et NOBYPASSRLS', role_name;
+    END IF;
   END LOOP;
 END
 $roles$;
