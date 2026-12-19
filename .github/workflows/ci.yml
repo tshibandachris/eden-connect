@@ -37,6 +37,20 @@ jobs:
         run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
       - name: Tests d'isolation multi-tenant
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Vérifier le verrou concurrent du runner
+        shell: bash
+        run: |
+          psql "$DATABASE_URL_MIGRATOR" -v ON_ERROR_STOP=1 \
+            -c "SELECT pg_advisory_lock(1162104142, 1); SELECT pg_sleep(3); SELECT pg_advisory_unlock(1162104142, 1)" >/dev/null &
+          holder=$!
+          sleep 0.5
+          started=$(date +%s)
+          DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
+          elapsed=$(( $(date +%s) - started ))
+          wait "$holder"
+          if (( elapsed < 2 )); then
+            echo "Le runner n'a pas attendu le verrou consultatif"; exit 1
+          fi
       - name: Rejouer les migrations (idempotence du runner)
         run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
 

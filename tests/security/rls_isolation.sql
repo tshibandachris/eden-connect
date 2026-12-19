@@ -97,6 +97,25 @@ DO $t8$ DECLARE t uuid; BEGIN
   IF EXISTS (SELECT 1 FROM app.resolve_channel('whatsapp','INCONNU')) THEN RAISE EXCEPTION 'T8 FAIL: canal inconnu résolu'; END IF;
 END $t8$;
 
+-- T15 : une table temporaire channels ne peut pas usurper public.channels.
+CREATE TEMP TABLE channels (
+  id uuid,
+  tenant_id uuid,
+  provider public.channel_provider,
+  external_account_id text,
+  status public.channel_status
+);
+INSERT INTO pg_temp.channels (id, tenant_id, provider, external_account_id, status)
+VALUES ('bbbbbbbb-1000-0000-0000-000000000099',
+        'bbbbbbbb-0000-0000-0000-000000000002',
+        'whatsapp','PHONE_A','active');
+DO $t15$ DECLARE t uuid; BEGIN
+  SELECT tenant_id INTO t FROM app.resolve_channel('whatsapp','PHONE_A');
+  IF t IS DISTINCT FROM 'aaaaaaaa-0000-0000-0000-000000000001'::uuid THEN
+    RAISE EXCEPTION 'T15 FAIL: table temporaire channels a usurpé la table de référence';
+  END IF;
+END $t15$;
+
 -- T9 : idempotence des webhooks (même événement reçu deux fois)
 RESET ROLE;
 SET LOCAL ROLE eden_ingest;

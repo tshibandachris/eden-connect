@@ -198,13 +198,14 @@ CREATE TABLE channel_webhooks (
 -- Le tenant_id n'est JAMAIS lu depuis le payload externe.
 CREATE OR REPLACE FUNCTION app.resolve_channel(p_provider channel_provider, p_external_account_id text)
 RETURNS TABLE (channel_id uuid, tenant_id uuid)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS
-$$
-  SELECT c.id, c.tenant_id FROM channels c
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $resolve_channel$
+  SELECT c.id, c.tenant_id FROM public.channels c
   WHERE c.provider = p_provider
     AND c.external_account_id = p_external_account_id
     AND c.status IN ('pending','active')
-$$;
+$resolve_channel$;
 -- Propriétaire dédié : la RLS forcée s'applique aussi au propriétaire d'une fonction SECURITY DEFINER,
 -- il faut donc un rôle explicitement autorisé (politique channels_resolve, colonnes limitées).
 GRANT eden_resolver TO CURRENT_USER;
