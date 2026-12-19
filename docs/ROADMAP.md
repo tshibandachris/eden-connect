@@ -23,7 +23,7 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 | Schéma PostgreSQL + RLS | `infrastructure/migrations/0001_init.sql`, `0002_lot0_security_hardening.sql` | Initialisation + migration corrective rétrocompatible ; upgrade historique couvert par CI |
 | Stratégie de migration | `scripts/migrate.sh`, `CONTRIBUTING.md` | Testée (idempotente) |
 | Tests d'isolation et privilèges | `tests/security/rls_isolation.sql` | 19 scénarios ; rôles, resolver, ingestion et upgrade historique vérifiés en CI |
-| CI | `.github/workflows/ci.yml` | Migration vierge sous propriétaire non-superuser + upgrade d'une base historique + RLS + verrou + idempotence |
+| CI | `.github/workflows/ci.yml` | Migration vierge et upgrade historique sous propriétaire non-superuser + RLS + verrou + idempotence ; `actions/checkout` épinglée par SHA |
 | Conventions de code | `CONTRIBUTING.md`, `.editorconfig` | Rédigé |
 | Environnements | `docker-compose.yml`, `.env.example`, `DEPLOYMENT.md` | Dev prêt ; staging/prod non créés |
 
@@ -35,7 +35,7 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 | Lot | SHA | Tests exécutés | CI |
 |---|---|---|---|
 | 0 | `accd22f` (état initial) | DB-01 à DB-09 | Verte (run n°1) |
-| 0 (audit) | PR #2, SHA final de la branche | DB-01 à DB-19, installation vierge non-superuser et upgrade depuis `0001` historique | Run GitHub Actions associé au SHA de la PR |
+| 0 (audit) | `7cfe40a` | DB-01 à DB-19, installation vierge et upgrade depuis `0001` historique sous propriétaire non-superuser | CI run #24 — 2/2 PASS |
 
 ## Audit du Lot 0 (19 déc. 2026)
 Trois défauts, invisibles tant que la CI migrait en superuser, corrigés : (1) la migration échouait sous un propriétaire non-superuser (données de référence insérées après l'activation de la RLS) ; (2) `resolve_channel()` ne renvoyait aucune ligne sous ce même propriétaire ; (3) un membre pouvait recevoir le rôle personnalisé d'un autre tenant. S'y ajoutent : `resolve_channel()` retiré à `eden_app`, colonne `signature_valid` supprimée (événements non signés jamais persistés).
@@ -43,3 +43,6 @@ Trois défauts, invisibles tant que la CI migrait en superuser, corrigés : (1) 
 ## Compatibilité des migrations
 
 La migration initiale `0001_init.sql` a déjà été utilisée avant l'audit. Les corrections ne reposent donc plus uniquement sur une modification de ce fichier : `0002_lot0_security_hardening.sql` applique les changements aux bases qui ont déjà enregistré `0001_init`. L'upgrade supprime les événements historiques dont la signature était invalide, puis retire l'ancien marqueur. Cette opération doit être précédée d'une sauvegarde et exécutée par le propriétaire des objets historiques ou un administrateur DB.
+## Gouvernance avant fusion
+
+La politique de protection de `main` doit être vérifiée et activée dans les paramètres GitHub du dépôt. Le fichier `CONTRIBUTING.md` décrit une politique attendue, mais ne prouve pas son application effective. Cette vérification reste un préalable externe à la PR.
