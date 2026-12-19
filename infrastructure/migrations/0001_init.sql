@@ -18,12 +18,15 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'eden_ingest') THEN
     CREATE ROLE eden_ingest NOLOGIN NOBYPASSRLS;   -- réception des webhooks
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'eden_resolver') THEN
+    CREATE ROLE eden_resolver NOLOGIN NOBYPASSRLS; -- propriétaire de resolve_channel() uniquement
+  END IF;
 END $$;
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
 CREATE SCHEMA IF NOT EXISTS app;
-GRANT USAGE ON SCHEMA app, public TO eden_app, eden_worker, eden_ingest;
+GRANT USAGE ON SCHEMA app, public TO eden_app, eden_worker, eden_ingest, eden_resolver;
 
 -- ---------------------------------------------------------------------------
 -- 2. Contexte de session (posé par le serveur, jamais par le client)
@@ -116,6 +119,24 @@ CREATE TABLE memberships (
   UNIQUE (tenant_id, id)
 );
 
+-- Un membre ne peut recevoir qu'un rôle système ou un rôle de SON tenant
+-- (la FK simple vers roles(id) ne peut pas l'exprimer : les rôles système ont tenant_id NULL).
+CREATE OR REPLACE FUNCTION app.check_membership_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE r_tenant uuid; r_found boolean;
+BEGIN
+  SELECT true, tenant_id INTO r_found, r_tenant FROM roles WHERE id = NEW.role_id;
+  IF r_found IS NOT TRUE THEN
+    RAISE EXCEPTION 'role % inconnu ou inaccessible', NEW.role_id USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  IF r_tenant IS NOT NULL AND r_tenant <> NEW.tenant_id THEN
+    RAISE EXCEPTION 'role % appartient a un autre tenant', NEW.role_id USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER memberships_role_check BEFORE INSERT OR UPDATE OF role_id, tenant_id ON memberships
+  FOR EACH ROW EXECUTE FUNCTION app.check_membership_role();
+
 -- Droits granulaires : un membre ne reçoit pas automatiquement tous les droits du rôle
 CREATE TABLE membership_permission_overrides (
   tenant_id       uuid NOT NULL,
@@ -178,17 +199,23 @@ $$
     AND c.external_account_id = p_external_account_id
     AND c.status IN ('pending','active')
 $$;
+-- Propriétaire dédié : la RLS forcée s'applique aussi au propriétaire d'une fonction SECURITY DEFINER,
+-- il faut donc un rôle explicitement autorisé (politique channels_resolve, colonnes limitées).
+GRANT eden_resolver TO CURRENT_USER;
+GRANT CREATE ON SCHEMA app TO eden_resolver;   -- requis par ALTER ... OWNER TO, retiré aussitôt
+ALTER FUNCTION app.resolve_channel(channel_provider, text) OWNER TO eden_resolver;
+REVOKE CREATE ON SCHEMA app FROM eden_resolver;
 REVOKE ALL ON FUNCTION app.resolve_channel(channel_provider, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.resolve_channel(channel_provider, text) TO eden_app, eden_worker, eden_ingest;
+GRANT EXECUTE ON FUNCTION app.resolve_channel(channel_provider, text) TO eden_worker, eden_ingest;
 
--- Événements reçus : idempotence via (provider, external_event_id)
+-- Événements reçus : idempotence via (provider, external_event_id).
+-- Seuls les événements à signature VALIDE sont persistés (sinon un tiers pourrait réserver un identifiant).
 CREATE TABLE webhook_events (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         uuid REFERENCES tenants(id) ON DELETE CASCADE,  -- NULL tant que non résolu
   channel_id        uuid,
   provider          channel_provider NOT NULL,
   external_event_id text NOT NULL,             -- identifiant fournisseur ou empreinte du corps
-  signature_valid   boolean NOT NULL,
   payload           jsonb NOT NULL,
   status            webhook_event_status NOT NULL DEFAULT 'received',
   attempts          integer NOT NULL DEFAULT 0,
@@ -491,7 +518,51 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- 11. Row Level Security (fail-closed : sans contexte tenant, 0 ligne)
+-- 11. Données de référence (avant l'activation de la RLS : le propriétaire y est soumis)
+-- ---------------------------------------------------------------------------
+INSERT INTO permissions (code, description) VALUES
+  ('tenant.manage',          'Configurer l''entreprise'),
+  ('members.manage',         'Gérer les membres et rôles'),
+  ('channels.manage',        'Connecter et gérer les canaux'),
+  ('conversations.read',     'Lire les conversations'),
+  ('conversations.reply',    'Répondre aux conversations'),
+  ('conversations.assign',   'Affecter les conversations'),
+  ('contacts.read',          'Consulter les contacts'),
+  ('contacts.write',         'Créer et modifier les contacts'),
+  ('automations.manage',     'Gérer les automatisations'),
+  ('social.publish',         'Créer et programmer des publications'),
+  ('analytics.read',         'Consulter les rapports'),
+  ('billing.manage',         'Gérer facturation et paiements');
+
+INSERT INTO roles (code, name, is_system) VALUES
+  ('company_admin', 'Administrateur entreprise', true),
+  ('sales_manager', 'Responsable commercial',    true),
+  ('sales_agent',   'Agent commercial',          true),
+  ('analyst',       'Analyste',                  true),
+  ('accountant',    'Comptable',                 true);
+
+INSERT INTO role_permissions (role_id, permission_code)
+SELECT r.id, p.code FROM roles r
+JOIN (VALUES
+  ('company_admin','tenant.manage'),('company_admin','members.manage'),('company_admin','channels.manage'),
+  ('company_admin','conversations.read'),('company_admin','conversations.reply'),('company_admin','conversations.assign'),
+  ('company_admin','contacts.read'),('company_admin','contacts.write'),('company_admin','automations.manage'),
+  ('company_admin','social.publish'),('company_admin','analytics.read'),('company_admin','billing.manage'),
+  ('sales_manager','conversations.read'),('sales_manager','conversations.reply'),('sales_manager','conversations.assign'),
+  ('sales_manager','contacts.read'),('sales_manager','contacts.write'),('sales_manager','analytics.read'),
+  ('sales_agent','conversations.read'),('sales_agent','conversations.reply'),
+  ('sales_agent','contacts.read'),('sales_agent','contacts.write'),
+  ('analyst','analytics.read'),('analyst','contacts.read'),
+  ('accountant','billing.manage')
+) AS p(role_code, code) ON p.role_code = r.code AND r.tenant_id IS NULL;
+
+INSERT INTO plans (code, name, price_minor, currency, quotas) VALUES
+  ('starter',  'Starter',  1500, 'USD', '{}'),   -- hypothèses à tester, quotas à définir
+  ('business', 'Business', 3500, 'USD', '{}'),
+  ('premium',  'Premium',  7500, 'USD', '{}');
+
+-- ---------------------------------------------------------------------------
+-- 12. Row Level Security (fail-closed : sans contexte tenant, 0 ligne)
 -- ---------------------------------------------------------------------------
 DO $$
 DECLARE t text;
@@ -512,6 +583,10 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO eden_app, eden_worker', t);
   END LOOP;
 END $$;
+
+-- Résolution du tenant d'un webhook : lecture limitée à 5 colonnes, par le seul propriétaire de resolve_channel()
+GRANT SELECT (id, tenant_id, provider, external_account_id, status) ON channels TO eden_resolver;
+CREATE POLICY channels_resolve ON channels FOR SELECT TO eden_resolver USING (true);
 
 -- tenants : un tenant ne voit que lui-même
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
@@ -577,50 +652,6 @@ CREATE POLICY audit_read ON audit_logs FOR SELECT TO eden_app
   USING (tenant_id = app.current_tenant_id());
 GRANT INSERT ON audit_logs TO eden_app, eden_worker;
 GRANT SELECT ON audit_logs TO eden_app;
-
--- ---------------------------------------------------------------------------
--- 12. Données de référence
--- ---------------------------------------------------------------------------
-INSERT INTO permissions (code, description) VALUES
-  ('tenant.manage',          'Configurer l''entreprise'),
-  ('members.manage',         'Gérer les membres et rôles'),
-  ('channels.manage',        'Connecter et gérer les canaux'),
-  ('conversations.read',     'Lire les conversations'),
-  ('conversations.reply',    'Répondre aux conversations'),
-  ('conversations.assign',   'Affecter les conversations'),
-  ('contacts.read',          'Consulter les contacts'),
-  ('contacts.write',         'Créer et modifier les contacts'),
-  ('automations.manage',     'Gérer les automatisations'),
-  ('social.publish',         'Créer et programmer des publications'),
-  ('analytics.read',         'Consulter les rapports'),
-  ('billing.manage',         'Gérer facturation et paiements');
-
-INSERT INTO roles (code, name, is_system) VALUES
-  ('company_admin', 'Administrateur entreprise', true),
-  ('sales_manager', 'Responsable commercial',    true),
-  ('sales_agent',   'Agent commercial',          true),
-  ('analyst',       'Analyste',                  true),
-  ('accountant',    'Comptable',                 true);
-
-INSERT INTO role_permissions (role_id, permission_code)
-SELECT r.id, p.code FROM roles r
-JOIN (VALUES
-  ('company_admin','tenant.manage'),('company_admin','members.manage'),('company_admin','channels.manage'),
-  ('company_admin','conversations.read'),('company_admin','conversations.reply'),('company_admin','conversations.assign'),
-  ('company_admin','contacts.read'),('company_admin','contacts.write'),('company_admin','automations.manage'),
-  ('company_admin','social.publish'),('company_admin','analytics.read'),('company_admin','billing.manage'),
-  ('sales_manager','conversations.read'),('sales_manager','conversations.reply'),('sales_manager','conversations.assign'),
-  ('sales_manager','contacts.read'),('sales_manager','contacts.write'),('sales_manager','analytics.read'),
-  ('sales_agent','conversations.read'),('sales_agent','conversations.reply'),
-  ('sales_agent','contacts.read'),('sales_agent','contacts.write'),
-  ('analyst','analytics.read'),('analyst','contacts.read'),
-  ('accountant','billing.manage')
-) AS p(role_code, code) ON p.role_code = r.code AND r.tenant_id IS NULL;
-
-INSERT INTO plans (code, name, price_minor, currency, quotas) VALUES
-  ('starter',  'Starter',  1500, 'USD', '{}'),   -- hypothèses à tester, quotas à définir
-  ('business', 'Business', 3500, 'USD', '{}'),
-  ('premium',  'Premium',  7500, 'USD', '{}');
 
 -- Chaque migration enregistre sa version dans sa propre transaction (table créée par scripts/migrate.sh).
 INSERT INTO schema_migrations (version) VALUES ('0001_init');
