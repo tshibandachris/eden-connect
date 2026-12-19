@@ -56,7 +56,19 @@ CREATE TRIGGER memberships_role_check
 -- 3. Retirer les événements explicitement invalides de l'ancien schéma,
 -- puis supprimer le marqueur devenu inutile : seuls les événements validés
 -- par le contrôleur d'entrée doivent désormais être persistés.
-ALTER TABLE public.webhook_events DROP COLUMN IF EXISTS signature_valid;
+DO $signature$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_attribute
+    WHERE attrelid = 'public.webhook_events'::regclass
+      AND attname = 'signature_valid' AND NOT attisdropped
+  ) THEN
+    -- Ne jamais remettre en file des événements historiquement non validés.
+    EXECUTE 'DELETE FROM public.webhook_events WHERE signature_valid IS FALSE';
+    ALTER TABLE public.webhook_events DROP COLUMN signature_valid;
+  END IF;
+END
+$signature$;
 
 -- 4. Restreindre l'ingestion : tenant/canal et état ne sont pas fournis par l'appelant.
 DROP POLICY IF EXISTS we_ingest ON public.webhook_events;
