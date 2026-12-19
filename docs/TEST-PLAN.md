@@ -33,26 +33,26 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | DB-17 | Migrations | Une base ayant déjà appliqué l'ancienne `0001` reçoit `0002` sous propriétaire non-superuser ; les événements historiquement non validés sont purgés | 0 | ✅ CI run #23 et #24 |
 | AU-01 | Auth | Synchronisation du sujet OIDC, e-mail vérifié, création du tenant et adhésion propriétaire atomiques | 1 | en CI |
 | AU-02 | Auth | E-mail non vérifié et insertion directe dans users refusés | 1 | en CI |
-| INV-01 | Invitations | Rôle système disponible pour une invitation | 1 | ajouté à member_invitations.sql |
-| INV-02 | Invitations | Acceptation d'une invitation retourne un tenant et un membership | 1 | ajouté à member_invitations.sql |
-| INV-03 | Membres | Membership actif avec rôle prévu après acceptation | 1 | ajouté à member_invitations.sql |
-| INV-04 | Invitations | Invitation marquée comme consommée | 1 | ajouté à member_invitations.sql |
-| INV-05 | Audit | Acceptation d'invitation auditée | 1 | ajouté à member_invitations.sql |
-| INV-06 | Sécurité | Rejeu du jeton refusé | 1 | ajouté à member_invitations.sql |
-| INV-07 | Sécurité | Adresse différente de l'e-mail invité refusée | 1 | ajouté à member_invitations.sql |
-| INV-08 | Sécurité | Invitation révoquée refusée | 1 | ajouté à member_invitations.sql |
-| INV-09 | RLS | Table des invitations sans contexte invisible et écriture inter-tenant refusée | 1 | ajouté à member_invitations.sql |
-| INV-10 | Rôles | Acceptation avec rôle personnalisé du tenant | 1 | ajouté à member_invitations.sql |
-| INV-11 | Invitations | Invitation expirée refusée | 1 | ajouté à member_invitations.sql |
-| MEM-01 | API | Contrôle members.manage sur lecture et gestion des membres | 1 | à valider par tests HTTP |
-| MEM-02 | API | company_admin exige tenant.manage ; dernier admin protégé | 1 | à valider par tests HTTP |
+| INV-01 | Invitations | Rôle système disponible pour une invitation | 1 | PASS — CI #86 |
+| INV-02 | Invitations | Acceptation d'une invitation retourne un tenant et un membership | 1 | PASS — CI #86 |
+| INV-03 | Membres | Membership actif avec rôle prévu après acceptation | 1 | PASS — CI #86 |
+| INV-04 | Invitations | Invitation marquée comme consommée | 1 | PASS — CI #86 |
+| INV-05 | Audit | Acceptation d'invitation auditée | 1 | PASS — CI #86 |
+| INV-06 | Sécurité | Rejeu du jeton refusé | 1 | PASS — CI #86 |
+| INV-07 | Sécurité | Adresse différente de l'e-mail invité refusée | 1 | PASS — CI #86 |
+| INV-08 | Sécurité | Invitation révoquée refusée | 1 | PASS — CI #86 |
+| INV-09 | RLS | Table des invitations sans contexte invisible et écriture inter-tenant refusée | 1 | PASS — CI #86 |
+| INV-10 | Rôles | Acceptation avec rôle personnalisé du tenant | 1 | PASS — CI #86 |
+| INV-11 | Invitations | Invitation expirée refusée | 1 | PASS — CI #86 |
+| MEM-01 | API | Contrôle members.manage sur lecture et gestion des membres | 1 | PASS — CI #86 |
+| MEM-02 | API | company_admin exige tenant.manage ; dernier admin protégé | 1 | dernier admin PASS — CI #86 ; test d'attribution elevated restant |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
-| HTTP-01 | API | Création invitation, acceptation OIDC et liste membres via HTTP | 1 | test d'intégration ajouté |
-| HTTP-02 | API | members.manage requis pour lister/inviter | 1 | test d'intégration ajouté |
-| HTTP-03 | API | IDOR : un utilisateur ne peut pas lire les membres d'un autre tenant | 1 | test d'intégration ajouté |
-| HTTP-04 | API | Dernier admin protégé contre rétrogradation et auto-révocation | 1 | test d'intégration ajouté |
-| HTTP-05 | Auth | E-mail non vérifié et audience JWT incorrecte rejetés via HTTP | 1 | test d'intégration ajouté |
-| HTTP-06 | Membres | Changement de rôle, désactivation et réactivation via HTTP | 1 | test d'intégration ajouté |
+| HTTP-01 | API | Création invitation, acceptation OIDC et liste membres via HTTP | 1 | PASS — CI #86 |
+| HTTP-02 | API | members.manage requis pour lister/inviter | 1 | PASS — CI #86 |
+| HTTP-03 | API | IDOR : un utilisateur ne peut pas lire les membres d'un autre tenant | 1 | PASS — CI #86 |
+| HTTP-04 | API | Dernier admin protégé contre rétrogradation et auto-révocation | 1 | PASS — CI #86 |
+| HTTP-05 | Auth | E-mail non vérifié et audience JWT incorrecte rejetés via HTTP | 1 | PASS — CI #86 |
+| HTTP-06 | Membres | Changement de rôle, désactivation et réactivation via HTTP | 1 | PASS — CI #86 |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
 | MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
