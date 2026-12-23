@@ -370,7 +370,7 @@ class MemberController {
   }
 
   @Post('invitations')
-  invite(@Req() req: AuthRequest, @Param('tenantId') tenantId: string, @Body() body: unknown) {
+  async invite(@Req() req: AuthRequest, @Param('tenantId') tenantId: string, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
     if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid invitation payload');
