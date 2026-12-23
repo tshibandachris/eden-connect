@@ -31,8 +31,8 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | DB-15 | Résolution | `resolve_channel()` appartient à `eden_resolver`, seul `eden_worker` peut l'exécuter et le resolver ne lit que 5 colonnes | 0 | ✅ T17 |
 | DB-16 | Webhooks | `eden_ingest` ne peut écrire les colonnes de routage/état ; ancienne colonne de signature absente | 0 | ✅ T18 |
 | DB-17 | Migrations | Une base ayant déjà appliqué l'ancienne `0001` reçoit `0002` sous propriétaire non-superuser ; les événements historiquement non validés sont purgés | 0 | ✅ CI run #23 et #24 |
-| AU-01 | Auth | Synchronisation du sujet OIDC, e-mail vérifié, création du tenant et adhésion propriétaire atomiques | 1 | en CI |
-| AU-02 | Auth | E-mail non vérifié et insertion directe dans users refusés | 1 | en CI |
+| AU-01 | Auth | Synchronisation du sujet OIDC, e-mail vérifié, création du tenant et adhésion propriétaire atomiques | 1 | PASS — CI #106 |
+| AU-02 | Auth | E-mail non vérifié et insertion directe dans users refusés | 1 | PASS — CI #106 |
 | INV-01 | Invitations | Rôle système disponible pour une invitation | 1 | PASS — CI #86 |
 | INV-02 | Invitations | Acceptation d'une invitation retourne un tenant et un membership | 1 | PASS — CI #86 |
 | INV-03 | Membres | Membership actif avec rôle prévu après acceptation | 1 | PASS — CI #86 |
@@ -57,7 +57,9 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | HTTP-08 | Invitations | Deux acceptations concurrentes du même jeton : exactement une réussit | 1 | PASS — CI #97 |
 | HTTP-09 | RBAC | members.manage sans tenant.manage ne peut inviter/promouvoir un rôle élevé | 1 | PASS — CI #97 |
 | HTTP-10 | Auth | Rotation JWKS à chaud : nouvelle clé/kid acceptée après rafraîchissement | 1 | en CI |
-| HTTP-11 | Auth | Timeout du fournisseur JWKS : réponse 503, pas de faux 401 | 1 | en CI |
+| HTTP-11 | Auth | Timeout du fournisseur JWKS : réponse 503, pas de faux 401 | 1 | PASS — CI #106 |
+| HTTP-12 | Membres | Deux révocations simultanées du même membership : une seule transition effective | 1 | ajouté, CI à confirmer |
+| HTTP-13 | Membres | Deux réactivations simultanées du même membership : une seule transition effective | 1 | ajouté, CI à confirmer |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
 | WH-01 | Webhooks | Signature invalide rejetée ; doublons ; rejeux ; corps volumineux | 2 | à faire |
 | MS-01 | Messagerie | Réception, envoi, échec, statuts sans faux positif | 3 | à faire |
