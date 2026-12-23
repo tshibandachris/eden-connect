@@ -290,10 +290,64 @@ class TenantController {
   }
 }
 
+@Injectable()
+class ResendEmailService {
+  async sendInvitation(input: { to: string; invitationId: string; tenantName: string; token: string; expiresAt: string }): Promise<string> {
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.RESEND_FROM_EMAIL;
+    const acceptUrl = process.env.INVITATION_ACCEPT_URL;
+    if (!apiKey || !from || !acceptUrl) {
+      throw new ServiceUnavailableException('Invitation email delivery is not configured');
+    }
+    let link: URL;
+    try {
+      link = new URL(acceptUrl);
+      if (link.protocol !== 'https:' && process.env.NODE_ENV !== 'test') throw new Error('HTTPS required');
+      link.hash = new URLSearchParams({ token: input.token }).toString();
+    } catch {
+      throw new ServiceUnavailableException('Invitation email configuration is invalid');
+    }
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]!);
+    const tenant = escapeHtml(input.tenantName);
+    const href = escapeHtml(link.toString());
+    const expiry = new Date(input.expiresAt).toISOString();
+    let response: Response;
+    try {
+      response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: AbortSignal.timeout(8_000),
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+          'idempotency-key': `eden-connect/invitation/${input.invitationId}`,
+        },
+        body: JSON.stringify({
+          from, to: [input.to], subject: `Invitation à rejoindre ${input.tenantName} sur Eden Connect`,
+          html: `<p>Vous êtes invité à rejoindre <strong>${tenant}</strong> sur Eden Connect.</p><p><a href="${href}">Accepter l’invitation</a></p><p>Ce lien expire le ${escapeHtml(expiry)}.</p><p>Si vous n’attendiez pas cette invitation, ignorez ce message.</p>`,
+          text: `Vous êtes invité à rejoindre ${input.tenantName} sur Eden Connect. Acceptez l’invitation : ${link.toString()} (expiration : ${expiry}). Si vous n’attendiez pas cette invitation, ignorez ce message.`,
+        }),
+      });
+    } catch {
+      throw new ServiceUnavailableException('Resend is temporarily unavailable');
+    }
+    if (!response.ok) throw new ServiceUnavailableException('Resend rejected the invitation email');
+    let payload: { id?: unknown };
+    try { payload = await response.json() as { id?: unknown }; } catch {
+      throw new ServiceUnavailableException('Resend returned an invalid response');
+    }
+    if (typeof payload.id !== 'string' || payload.id.length > 200) {
+      throw new ServiceUnavailableException('Resend returned an invalid message identifier');
+    }
+    return payload.id;
+  }
+}
+
 @Controller('tenants/:tenantId/members')
 @UseGuards(JwtGuard)
 class MemberController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, private readonly email: ResendEmailService) {}
 
   @Get()
   list(@Req() req: AuthRequest, @Param('tenantId') tenantId: string) {
@@ -328,7 +382,7 @@ class MemberController {
     }
     const token = randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256').update(token, 'utf8').digest();
-    return this.db.withTenant(req.user, tenantId, async (client, userId) => {
+    const invitation = await this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       const role = await client.query<{ id: string; elevated: boolean }>(`
         SELECT r.id, EXISTS (
@@ -351,7 +405,7 @@ class MemberController {
         WHERE tenant_id = app.current_tenant_id() AND email = $1
           AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()
       `, [email]);
-      const result = await client.query<{ id: string; expires_at: string }>(`
+      const result = await client.query<{ id: string; expires_at: string; tenant_name: string }>(`
         INSERT INTO public.tenant_invitations
           (tenant_id, email, role_id, token_hash, invited_by_membership_id, expires_at)
         VALUES (
@@ -360,7 +414,7 @@ class MemberController {
              AND user_id = app.current_user_id() AND status = 'active'),
           now() + interval '7 days'
         )
-        RETURNING id, expires_at
+        RETURNING id, expires_at, (SELECT name FROM public.tenants WHERE id = app.current_tenant_id()) AS tenant_name
       `, [email, roleId, tokenHash]);
       const invitation = result.rows[0];
       await client.query(`
@@ -369,13 +423,37 @@ class MemberController {
                 'invitation', $2, jsonb_build_object('email', $3::text, 'role_id', $4::text))
       `, [userId, invitation.id, email, roleId]);
       return {
-        invitationId: invitation.id,
-        email,
-        expiresAt: invitation.expires_at,
-        invitationToken: token,
-        tokenNotice: 'Ce jeton est affiché une seule fois. Transmettez-le au destinataire par un canal sûr.',
+        id: invitation.id, email, expiresAt: invitation.expires_at,
+        tenantName: invitation.tenant_name,
       };
     });
+    try {
+      const providerMessageId = await this.email.sendInvitation({
+        to: invitation.email, invitationId: invitation.id,
+        tenantName: invitation.tenantName, token, expiresAt: invitation.expiresAt,
+      });
+      await this.db.withTenant(req.user, tenantId, async (client) => {
+        await client.query(`
+          UPDATE public.tenant_invitations
+          SET delivery_status = 'sent', provider_message_id = $1, email_sent_at = now()
+          WHERE id = $2 AND tenant_id = app.current_tenant_id()
+            AND accepted_at IS NULL AND revoked_at IS NULL
+        `, [providerMessageId, invitation.id]);
+      });
+      return { invitationId: invitation.id, email: invitation.email,
+        expiresAt: invitation.expiresAt, deliveryStatus: 'sent' };
+    } catch (error) {
+      await this.db.withTenant(req.user, tenantId, async (client) => {
+        await client.query(`
+          UPDATE public.tenant_invitations
+          SET delivery_status = 'failed', revoked_at = now()
+          WHERE id = $1 AND tenant_id = app.current_tenant_id()
+            AND accepted_at IS NULL AND revoked_at IS NULL
+        `, [invitation.id]);
+      }).catch(() => undefined);
+      throw error instanceof ServiceUnavailableException ? error
+        : new ServiceUnavailableException('Invitation email could not be delivered');
+    }
   }
 
   @Get('invitations')
@@ -386,7 +464,7 @@ class MemberController {
       await this.db.requirePermission(client, userId, 'members.manage');
       const result = await client.query(`
         SELECT i.id, i.email, i.role_id, r.code AS role_code, i.expires_at,
-               i.accepted_at, i.revoked_at, i.created_at
+               i.accepted_at, i.revoked_at, i.delivery_status, i.email_sent_at, i.created_at
         FROM public.tenant_invitations i
         JOIN public.roles r ON r.id = i.role_id
         WHERE i.tenant_id = app.current_tenant_id()
@@ -548,6 +626,6 @@ class InvitationAcceptanceController {
 
 @Module({
   controllers: [AuthController, TenantController, MemberController, InvitationAcceptanceController],
-  providers: [DatabaseService, JwtGuard],
+  providers: [DatabaseService, JwtGuard, ResendEmailService],
 })
 export class AppModule {}
