@@ -454,6 +454,7 @@ class MemberController {
     if (!UUID_RE.test(tenantId) || !UUID_RE.test(membershipId)) throw new BadRequestException('Invalid identifier');
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
+      await this.db.lockTenantMemberships(client, tenantId);
       const target = await client.query<{ elevated: boolean }>(`
         SELECT EXISTS (
           SELECT 1 FROM public.role_permissions rp
