@@ -22,21 +22,71 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s
           --health-timeout 5s --health-retries 10
     env:
+      # superuser : uniquement pour le jeu de données des tests (contourne la RLS)
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/eden_connect
+      # propriétaire NON-superuser : comme en production, la RLS forcée s'applique aux migrations
+      DATABASE_URL_MIGRATOR: postgres://eden_migrator:migrator@localhost:5432/eden_connect
     steps:
-      - uses: actions/checkout@v4
-      - name: Appliquer les migrations
-        run: bash scripts/migrate.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Créer le rôle propriétaire non-superuser
+        run: |
+          psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE eden_migrator LOGIN PASSWORD 'migrator' CREATEROLE" \
+            -c "ALTER DATABASE eden_connect OWNER TO eden_migrator"
+      - name: Appliquer les migrations (propriétaire non-superuser)
+        run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
       - name: Tests d'isolation multi-tenant
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Vérifier la mise à niveau depuis la migration historique 0001
+        env:
+          DATABASE_URL_UPGRADE_ADMIN: postgres://postgres:postgres@localhost:5432/eden_upgrade
+          DATABASE_URL_UPGRADE: postgres://eden_migrator:migrator@localhost:5432/eden_upgrade
+        run: |
+          psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE eden_upgrade"
+          psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+          git fetch origin main --depth=1
+          git show FETCH_HEAD:infrastructure/migrations/0001_init.sql > "$RUNNER_TEMP/0001_legacy.sql"
+          # Simule une base existante ayant appliqué 0001 avant les correctifs.
+          psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/0001_legacy.sql"
+          # Le schéma historique peut contenir des événements dont la signature était invalide.
+          psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO public.webhook_events (provider, external_event_id, signature_valid, payload) VALUES ('whatsapp','legacy-invalid',false,'{}')"
+          # Reproduire le propriétaire non-superuser des objets historiques et ses memberships d'administration.
+          psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 \
+            -c "ALTER DATABASE eden_upgrade OWNER TO eden_migrator" \
+            -c "ALTER SCHEMA app OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.schema_migrations OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.memberships OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.webhook_events OWNER TO eden_migrator" \
+            -c "ALTER TABLE public.channels OWNER TO eden_migrator" \
+            -c "ALTER FUNCTION app.resolve_channel(channel_provider,text) OWNER TO eden_migrator" \
+            -c "GRANT CREATE ON SCHEMA app TO eden_migrator" \
+            -c "GRANT eden_app, eden_worker, eden_ingest TO eden_migrator WITH ADMIN OPTION"
+          DATABASE_URL="$DATABASE_URL_UPGRADE" bash scripts/migrate.sh
+          psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 -f tests/security/rls_isolation.sql
+      - name: Vérifier le verrou concurrent du runner
+        shell: bash
+        run: |
+          psql "$DATABASE_URL_MIGRATOR" -v ON_ERROR_STOP=1 \
+            -c "SELECT pg_advisory_lock(1162104142, 1); SELECT pg_sleep(3); SELECT pg_advisory_unlock(1162104142, 1)" >/dev/null &
+          holder=$!
+          sleep 0.5
+          started=$(date +%s)
+          DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
+          elapsed=$(( $(date +%s) - started ))
+          wait "$holder"
+          if (( elapsed < 2 )); then
+            echo "Le runner n'a pas attendu le verrou consultatif"; exit 1
+          fi
       - name: Rejouer les migrations (idempotence du runner)
-        run: bash scripts/migrate.sh
+        run: DATABASE_URL="$DATABASE_URL_MIGRATOR" bash scripts/migrate.sh
 
   hygiene:
     name: Hygiène du dépôt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Aucun fichier de secret versionné
         run: |
           if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
@@ -44,5 +94,18 @@ jobs:
           if git ls-files | grep -E '\.(pem|key)$'; then echo "Clé privée versionnée"; exit 1; fi
       - name: Migrations numérotées et uniques
         run: |
-          ls infrastructure/migrations/*.sql | xargs -n1 basename | grep -Evq '^[0-9]{4}_[a-z0-9_]+\.sql$' && { echo "Nom de migration invalide"; exit 1; } || true
-          test "$(ls infrastructure/migrations | cut -c1-4 | sort | uniq -d | wc -l)" = "0"
+          shopt -s nullglob
+          files=(infrastructure/migrations/*.sql)
+          (("${#files[@]}" > 0)) || { echo "Aucune migration SQL trouvée"; exit 1; }
+          declare -A prefixes=()
+          for path in "${files[@]}"; do
+            name="${path##*/}"
+            if [[ ! "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.sql$ ]]; then
+              echo "Nom de migration invalide : $name"; exit 1
+            fi
+            prefix="${BASH_REMATCH[1]}"
+            if [[ -n "${prefixes[$prefix]+x}" ]]; then
+              echo "Préfixe de migration dupliqué : $prefix"; exit 1
+            fi
+            prefixes[$prefix]=1
+          done

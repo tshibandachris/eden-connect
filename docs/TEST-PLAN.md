@@ -22,7 +22,15 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 | DB-06 | Audit | `audit_logs` immuable | 0 | ✅ T7 |
 | DB-07 | Webhooks | Tenant résolu depuis le canal, pas le payload | 0 | ✅ T8 |
 | DB-08 | Webhooks | Doublon d'événement rejeté ; `eden_ingest` sans accès métier | 0 | ✅ T9 |
-| DB-09 | Migrations | Runner idempotent, numérotation valide | 0 | ✅ CI `database`, `hygiene` |
+| DB-09 | Migrations | Runner idempotent, numérotation valide et verrou concurrent | 0 | ✅ CI run #24 |
+| DB-10 | Autorisations | Une table temporaire `roles` ne contourne pas le trigger membership | 0 | ✅ T12 |
+| DB-11 | Webhooks | `eden_ingest` ne peut pas imposer un tenant/canal | 0 | ✅ T13 |
+| DB-12 | Webhooks | `eden_ingest` ne peut pas résoudre les canaux | 0 | ✅ T14 |
+| DB-13 | Webhooks | Une table temporaire `channels` ne détourne pas `resolve_channel()` | 0 | ✅ T15 |
+| DB-14 | Rôles DB | Les rôles techniques sont NOLOGIN et NOBYPASSRLS | 0 | ✅ T16 |
+| DB-15 | Résolution | `resolve_channel()` appartient à `eden_resolver`, seul `eden_worker` peut l'exécuter et le resolver ne lit que 5 colonnes | 0 | ✅ T17 |
+| DB-16 | Webhooks | `eden_ingest` ne peut écrire les colonnes de routage/état ; ancienne colonne de signature absente | 0 | ✅ T18 |
+| DB-17 | Migrations | Une base ayant déjà appliqué l'ancienne `0001` reçoit `0002` sous propriétaire non-superuser ; les événements historiquement non validés sont purgés | 0 | ✅ CI run #23 et #24 |
 | AU-01 | Auth | Connexion, déconnexion, révocation, JWT invalide/expiré | 1 | à faire |
 | MT-01 | Multi-tenant (API) | Aucun accès croisé via l'API (IDOR) sur chaque route | 1+ | à faire |
 | ME-01 | Meta | Token invalide, expiré, révoqué → canal en erreur | 2 | à faire |
