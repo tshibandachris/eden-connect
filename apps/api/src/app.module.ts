@@ -8,7 +8,7 @@ import { Pool, PoolClient } from 'pg';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 
-interface AuthenticatedUser { sub: string; email: string; email_verified: true; name?: string; }
+interface AuthenticatedUser { sub: string; email: string; email_verified: true; aal: 'aal1' | 'aal2'; name?: string; }
 type AuthRequest = Request & { user?: AuthenticatedUser };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -69,7 +69,7 @@ class JwtGuard implements CanActivate {
     if (typeof p.email !== 'string' || p.email.length > 320 || !EMAIL_RE.test(p.email) || p.email_verified !== true) {
       throw new UnauthorizedException('A verified email is required');
     }
-    const user: AuthenticatedUser = { sub: p.sub, email: p.email, email_verified: true };
+    const user: AuthenticatedUser = { sub: p.sub, email: p.email, email_verified: true, aal: p.aal === 'aal2' ? 'aal2' : 'aal1' };
     if (typeof p.name === 'string' && p.name.length <= 200) user.name = p.name;
     return user;
   }
@@ -121,6 +121,17 @@ class DatabaseService {
   ): Promise<T> {
     return this.withIdentity(user, async (client, id) => {
       await client.query('SELECT app.set_tenant_context($1)', [tenantId]);
+      const membership = await client.query<{ role_code: string }>(`
+        SELECT r.code AS role_code
+        FROM public.memberships m
+        JOIN public.roles r ON r.id = m.role_id
+        WHERE m.tenant_id = app.current_tenant_id()
+          AND m.user_id = app.current_user_id()
+          AND m.status = 'active'
+      `);
+      if (membership.rows[0]?.role_code === 'company_admin' && user.aal !== 'aal2') {
+        throw new ForbiddenException('MFA (AAL2) is required for company administrators');
+      }
       return work(client, id);
     });
   }
