@@ -287,8 +287,21 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   const revoked = await call('DELETE', `/v1/tenants/${tenantId}/members/${memberId}`, ownerToken);
   assert.equal(revoked.status, 200, JSON.stringify(revoked.data));
 
-  const reactivated = await call('POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, ownerToken);
-  assert.equal(reactivated.status, 201, JSON.stringify(reactivated.data));
+  // Deux révocations simultanées du même membership : une seule transition active -> disabled.
+  const revokeAttempts = await Promise.all([
+    call('DELETE', `/v1/tenants/${tenantId}/members/${memberId}`, ownerToken),
+    call('DELETE', `/v1/tenants/${tenantId}/members/${memberId}`, ownerToken),
+  ]);
+  assert.equal(revokeAttempts.filter((response) => response.status === 200).length, 0);
+  assert.equal(revokeAttempts.filter((response) => response.status === 400).length, 2);
+
+  // Deux réactivations simultanées : une seule transition disabled -> active.
+  const reactivationAttempts = await Promise.all([
+    call('POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, ownerToken),
+    call('POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, ownerToken),
+  ]);
+  assert.equal(reactivationAttempts.filter((response) => response.status === 201).length, 1);
+  assert.equal(reactivationAttempts.filter((response) => response.status === 400).length, 1);
 
   const outsiderTenant = await call('POST', '/v1/tenants', outsiderToken, {
     name: 'Outsider Tenant',
