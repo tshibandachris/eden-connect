@@ -8,7 +8,7 @@
 - Les **autorisations métier restent dans PostgreSQL** (`memberships`, `roles`, `permissions`, `membership_permission_overrides`) et sont recalculées depuis la base ; les rôles et permissions ne sont pas considérés fiables lorsqu'ils proviennent de claims contrôlés par l'utilisateur.
 - Le tenant actif est choisi par l'utilisateur parmi ses memberships. Le serveur vérifie le statut du tenant et l'adhésion active avant de poser `app.tenant_id` dans la transaction. Aucun tenant n'est accepté depuis un claim JWT ou un payload non vérifié.
 - Les fonctions de bootstrap d'identité sont détenues par `eden_identity`, rôle `NOLOGIN NOBYPASSRLS`, et accessibles uniquement à `eden_app` par EXECUTE. Aucun INSERT direct de l'application dans `users`, `tenants` ou `memberships` n'est accordé.
-- MFA obligatoire pour `company_admin` et le super administrateur Eden ; son application opérationnelle sera finalisée avant le pilote.
+- MFA obligatoire pour `company_admin` : l'API exige le claim OIDC signé `aal=aal2` sur chaque route tenant-scoped. Un jeton absent ou `aal1` est refusé (403). Le fournisseur doit être configuré pour exiger le second facteur avant émission d'un AAL2. Le mécanisme de MFA du super administrateur Eden reste à intégrer avec son futur plan d'administration.
 
 ## Conséquences
 - L'API doit valider l'identité avant toute opération métier et synchroniser uniquement une adresse e-mail vérifiée.
