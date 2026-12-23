@@ -73,3 +73,5 @@ Un lot est validé sur **preuves** (SHA, fichiers modifiés, tests exécutés, r
 
 ## Règle d'évolution
 Toute nouvelle table métier ajoute ses cas au test d'isolation. Toute régression d'isolation bloque la fusion.
+
+| MAIL-01 | Invitations | Envoi Resend simulé, jeton absent de la réponse API, ID fournisseur et statut sent persistés | 1 | CI à confirmer |
