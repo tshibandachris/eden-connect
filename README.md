@@ -40,7 +40,7 @@ Toutes les routes sont protégées par JWT OIDC ES256/JWKS et exigent un e-mail 
 | DELETE | `/v1/tenants/:tenantId/members/:membershipId` | Révoquer l'adhésion (désactivation) |
 | POST | `/v1/tenants/:tenantId/members/:membershipId/reactivate` | Réactiver une adhésion désactivée |
 
-La création d'une invitation retourne un jeton aléatoire à transmettre au destinataire par un canal sûr. Seule son empreinte SHA-256 est stockée. Le jeton n'est pas renvoyé lors de la consultation des invitations. L'envoi automatique d'e-mail n'est pas encore intégré.
+La création d'une invitation génère un jeton aléatoire dont seule l'empreinte SHA-256 est stockée. L'API transmet le jeton au destinataire par e-mail via Resend, dans le fragment de l'URL d'acceptation ; le jeton n'est jamais renvoyé dans la réponse API ni dans les listes d'invitations. L'identifiant du message fournisseur et l'horodatage sont conservés après confirmation de soumission. Si l'envoi échoue, l'invitation est marquée `failed` et révoquée. La livraison réelle nécessite une clé Resend Sending Access, un domaine expéditeur vérifié et les variables `RESEND_API_KEY`, `RESEND_FROM_EMAIL` et `INVITATION_ACCEPT_URL` configurées hors de Git.
 
 Chaque requête métier revalide l'adhésion et pose le contexte tenant avec `SET LOCAL` dans la transaction. Les opérations sensibles vérifient les permissions en base et écrivent un événement dans `audit_logs`. L'attribution du rôle `company_admin` exige aussi `tenant.manage`, et le dernier administrateur ne peut pas être rétrogradé ou désactivé.
 
