@@ -44,3 +44,8 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 - Création de comptes et administration globale (`users`, super admin) : fonctions `SECURITY DEFINER` au Lot 1.
 - Recherche plein texte des messages et détection de doublons avancée : Lots 3 et 4.
 - Quotas et consommation par tenant : tables de compteurs au Lot 7.
+
+
+### Livraison des invitations (migration 0007)
+
+Les invitations conservent uniquement le hash SHA-256 du jeton. La migration 0007 ajoute le statut pending / sent / failed, l'identifiant du message Resend et l'horodatage d'envoi. Un échec d'envoi marque l'invitation failed et la révoque ; le jeton n'est jamais renvoyé par l'API.
