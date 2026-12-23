@@ -40,7 +40,8 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 - Tests HTTP d'intégration/IDOR : PASS — CI run #86 (`50535198355`) pour invitation/acceptation, permissions, IDOR, dernier administrateur, rôles, révocation/réactivation et JWT de base.
 - Renforcement HTTP : PASS — CI run #97 (`50551439984`) : JWT expiré, issuer incorrect et kid JWKS inconnu rejetés ; acceptation concurrente du même jeton avec exactement un succès ; rôle `members.manage` sans `tenant.manage` incapable d'inviter ou promouvoir un administrateur.
 - Le traitement d'un `kid` inconnu renvoie désormais 401 (jeton invalide) ; les timeouts JWKS restent des erreurs 503 (indisponibilité temporaire).
-- Restent à faire : rotation JWKS, clé inconnue, expiration, scénarios de concurrence, extension des cas HTTP et revue de sécurité. Lot 1 non terminé.
+- Renforcement final : rotation JWKS à chaud et timeout JWKS validés — CI run #106 (`50551624177`). Les scénarios de révocation/réactivation concurrentes sont ajoutés au test HTTP ; résultat à confirmer sur le nouveau head.
+- Le fournisseur d'e-mail n'est pas choisi : aucun transport de production ni secret fournisseur n'est configuré. MFA des administrateurs reste un prérequis opérationnel avant pilote (ADR-0005).
 
 ## Actions requises avant le Lot 2
 1. Créer l'application Meta et les actifs de test.
