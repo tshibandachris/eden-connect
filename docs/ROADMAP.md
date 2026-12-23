@@ -41,7 +41,8 @@ Durée indicative : 16 à 22 semaines pour une première version commercialisabl
 - Renforcement HTTP : PASS — CI run #97 (`50551439984`) : JWT expiré, issuer incorrect et kid JWKS inconnu rejetés ; acceptation concurrente du même jeton avec exactement un succès ; rôle `members.manage` sans `tenant.manage` incapable d'inviter ou promouvoir un administrateur.
 - Le traitement d'un `kid` inconnu renvoie désormais 401 (jeton invalide) ; les timeouts JWKS restent des erreurs 503 (indisponibilité temporaire).
 - Renforcement final : rotation JWKS à chaud et timeout JWKS validés — CI run #106 (`50551624177`). Les scénarios de révocation/réactivation concurrentes sont ajoutés au test HTTP ; résultat à confirmer sur le nouveau head.
-- Le fournisseur d'e-mail n'est pas choisi : aucun transport de production ni secret fournisseur n'est configuré. MFA des administrateurs reste un prérequis opérationnel avant pilote (ADR-0005).
+- MFA/AAL2 : l'API exige `aal=aal2` pour chaque accès tenant-scoped d'un `company_admin` ; le test HTTP AAL1 refusé est inclus. Le fournisseur OIDC doit néanmoins être configuré pour imposer le second facteur. MFA du super administrateur Eden reste à intégrer.
+- Le fournisseur d'e-mail n'est pas choisi : aucun transport de production ni secret fournisseur n'est configuré ; l'envoi réel des invitations reste bloqué par ce choix.
 
 ## Actions requises avant le Lot 2
 1. Créer l'application Meta et les actifs de test.
