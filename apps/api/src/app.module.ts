@@ -169,6 +169,49 @@ class DatabaseService {
     if (result.rows[0]?.allowed !== true) throw new ForbiddenException('Permission required: ' + permission);
   }
 
+  async requireCanAssignRole(client: PoolClient, userId: string, roleId: string): Promise<void> {
+    const result = await client.query<{ has_unheld_permission: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.role_permissions target_permission
+        WHERE target_permission.role_id = $2
+          AND NOT (
+            (
+              EXISTS (
+                SELECT 1
+                FROM public.memberships m
+                JOIN public.role_permissions actor_permission ON actor_permission.role_id = m.role_id
+                WHERE m.tenant_id = app.current_tenant_id()
+                  AND m.user_id = $1 AND m.status = 'active'
+                  AND actor_permission.permission_code = target_permission.permission_code
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM public.memberships m
+                JOIN public.membership_permission_overrides o
+                  ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+                WHERE m.tenant_id = app.current_tenant_id()
+                  AND m.user_id = $1 AND m.status = 'active'
+                  AND o.permission_code = target_permission.permission_code AND o.effect = 'grant'
+              )
+            )
+            AND NOT EXISTS (
+              SELECT 1
+              FROM public.memberships m
+              JOIN public.membership_permission_overrides o
+                ON o.tenant_id = m.tenant_id AND o.membership_id = m.id
+              WHERE m.tenant_id = app.current_tenant_id()
+                AND m.user_id = $1 AND m.status = 'active'
+                AND o.permission_code = target_permission.permission_code AND o.effect = 'deny'
+            )
+          )
+      ) AS has_unheld_permission
+    `, [userId, roleId]);
+    if (result.rows[0]?.has_unheld_permission === true) {
+      throw new ForbiddenException('You cannot assign a role containing permissions you do not hold');
+    }
+  }
+
   async lockTenantMemberships(client: PoolClient, tenantId: string): Promise<void> {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [tenantId]);
   }
@@ -384,16 +427,13 @@ class MemberController {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest();
     const invitation = await this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
-      const role = await client.query<{ id: string; elevated: boolean }>(`
-        SELECT r.id, EXISTS (
-          SELECT 1 FROM public.role_permissions rp
-          WHERE rp.role_id = r.id AND rp.permission_code IN ('tenant.manage', 'members.manage')
-        ) AS elevated
+      const role = await client.query<{ id: string }>(`
+        SELECT r.id
         FROM public.roles r
         WHERE r.id = $1 AND (r.tenant_id IS NULL OR r.tenant_id = app.current_tenant_id())
       `, [roleId]);
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
-      if (role.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
+      await this.db.requireCanAssignRole(client, userId, roleId);
       const existing = await client.query<{ status: string }>(`
         SELECT m.status FROM public.memberships m
         JOIN public.users u ON u.id = m.user_id
@@ -508,16 +548,13 @@ class MemberController {
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       await this.db.lockTenantMemberships(client, tenantId);
-      const role = await client.query<{ id: string; elevated: boolean; code: string }>(`
-        SELECT r.id, r.code, EXISTS (
-          SELECT 1 FROM public.role_permissions rp
-          WHERE rp.role_id = r.id AND rp.permission_code IN ('tenant.manage', 'members.manage')
-        ) AS elevated
+      const role = await client.query<{ id: string; code: string }>(`
+        SELECT r.id, r.code
         FROM public.roles r
         WHERE r.id = $1 AND (r.tenant_id IS NULL OR r.tenant_id = app.current_tenant_id())
       `, [roleId]);
       if (role.rowCount !== 1) throw new BadRequestException('Role is not available in this tenant');
-      if (role.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
+      await this.db.requireCanAssignRole(client, userId, roleId);
       if (role.rows[0].code !== 'company_admin') {
         await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
       }
@@ -544,17 +581,14 @@ class MemberController {
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       await this.db.lockTenantMemberships(client, tenantId);
-      const target = await client.query<{ elevated: boolean }>(`
-        SELECT EXISTS (
-          SELECT 1 FROM public.role_permissions rp
-          WHERE rp.role_id = m.role_id AND rp.permission_code IN ('tenant.manage', 'members.manage')
-        ) AS elevated
+      const target = await client.query<{ role_id: string }>(`
+        SELECT m.role_id
         FROM public.memberships m
         WHERE m.id = $1 AND m.tenant_id = app.current_tenant_id() AND m.status = 'disabled'
         FOR UPDATE OF m
       `, [membershipId]);
       if (target.rowCount !== 1) throw new BadRequestException('Disabled membership not found');
-      if (target.rows[0].elevated) await this.db.requirePermission(client, userId, 'tenant.manage');
+      await this.db.requireCanAssignRole(client, userId, target.rows[0].role_id);
       const result = await client.query(`
         UPDATE public.memberships SET status = 'active'
         WHERE id = $1 AND tenant_id = app.current_tenant_id() AND status = 'disabled'
