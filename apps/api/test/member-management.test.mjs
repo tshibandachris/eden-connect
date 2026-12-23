@@ -99,6 +99,24 @@ async function setup() {
   issuer = `http://127.0.0.1:${jwksAddress.port}/issuer`;
 
   process.env.NODE_ENV = 'test';
+  process.env.RESEND_API_KEY = 're_test_only';
+  process.env.RESEND_FROM_EMAIL = 'Eden Connect <invites@example.invalid>';
+  process.env.INVITATION_ACCEPT_URL = 'http://127.0.0.1/invitations/accept';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}'));
+      const href = payload.html.match(/href="([^"]+)"/)?.[1];
+      globalThis.__edenLastResendToken = href
+        ? new URLSearchParams(new URL(href).hash.slice(1)).get('token')
+        : null;
+      assert.equal(new Headers(init?.headers).get('idempotency-key')?.startsWith('eden-connect/invitation/'), true);
+      return new Response(JSON.stringify({ id: 'resend-test-message-id' }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    return originalFetch(input, init);
+  };
   process.env.OIDC_ISSUER = issuer;
   process.env.OIDC_AUDIENCE = 'authenticated';
   process.env.OIDC_JWKS_URI = `http://127.0.0.1:${jwksAddress.port}/jwks`;
@@ -188,14 +206,24 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   console.log('integration: invite response', invite.status);
   assert.equal(invite.status, 201, JSON.stringify(invite.data));
-  assert.equal(typeof invite.data.invitationToken, 'string');
-  assert.equal(invite.data.invitationToken.length, 43);
+  assert.equal(invite.data.deliveryStatus, 'sent');
+  assert.equal(Object.hasOwn(invite.data, 'invitationToken'), false);
+  const deliveredToken = globalThis.__edenLastResendToken;
+  assert.equal(typeof deliveredToken, 'string');
+  assert.equal(deliveredToken.length, 43);
+  const delivery = await adminPool.query(
+    'SELECT delivery_status, provider_message_id, email_sent_at FROM public.tenant_invitations WHERE id = $1',
+    [invite.data.invitationId],
+  );
+  assert.equal(delivery.rows[0].delivery_status, 'sent');
+  assert.equal(typeof delivery.rows[0].provider_message_id, 'string');
+  assert.ok(delivery.rows[0].email_sent_at);
 
-  // Deux requêtes concurrentes tentent de consommer le même jeton :
-  // le verrou FOR UPDATE doit garantir exactement une acceptation.
+  // Le jeton n'est jamais retourné par l'API : le test utilise le lien intercepté
+  // par le faux endpoint Resend, puis vérifie l'acceptation atomique.
   const acceptanceAttempts = await Promise.all([
-    call('POST', '/v1/invitations/accept', inviteeToken, { token: invite.data.invitationToken }),
-    call('POST', '/v1/invitations/accept', inviteeToken, { token: invite.data.invitationToken }),
+    call('POST', '/v1/invitations/accept', inviteeToken, { token: deliveredToken }),
+    call('POST', '/v1/invitations/accept', inviteeToken, { token: deliveredToken }),
   ]);
   const acceptedResponses = acceptanceAttempts.filter((response) => response.status === 201);
   const rejectedResponses = acceptanceAttempts.filter((response) => response.status === 403);
@@ -232,7 +260,7 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   });
   assert.equal(managerInvite.status, 201, JSON.stringify(managerInvite.data));
   const managerAccepted = await call('POST', '/v1/invitations/accept', managerToken, {
-    token: managerInvite.data.invitationToken,
+    token: globalThis.__edenLastResendToken,
   });
   assert.equal(managerAccepted.status, 201, JSON.stringify(managerAccepted.data));
 
