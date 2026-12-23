@@ -30,9 +30,9 @@ const tenantSlugs = [`api-it-${suffix}`, `api-outsider-${suffix}`];
 async function tokenFor({
   sub, email, name = 'Integration User', emailVerified = true,
   audience = 'authenticated', expires = '5m', signingKey = privateKey,
-  kid = 'eden-it-key', tokenIssuer = issuer,
+  kid = 'eden-it-key', tokenIssuer = issuer, aal = 'aal2',
 }) {
-  return new SignJWT({ email, email_verified: emailVerified, name })
+  return new SignJWT({ email, email_verified: emailVerified, name, aal })
     .setProtectedHeader({ alg: 'ES256', kid })
     .setIssuer(tokenIssuer)
     .setAudience(audience)
@@ -254,6 +254,12 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
 
   const managerCanList = await call('GET', `/v1/tenants/${tenantId}/members`, managerToken);
   assert.equal(managerCanList.status, 200, JSON.stringify(managerCanList.data));
+
+  const ownerWithoutMfa = await tokenFor({
+    sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner', aal: 'aal1',
+  });
+  const ownerMfaRequired = await call('GET', `/v1/tenants/${tenantId}/members`, ownerWithoutMfa);
+  assert.equal(ownerMfaRequired.status, 403, JSON.stringify(ownerMfaRequired.data));
   const managerCannotInviteAdmin = await call(
     'POST', `/v1/tenants/${tenantId}/members/invitations`, managerToken,
     { email: `elevated-invite-${suffix}@example.invalid`, roleId: companyAdminRoleId },
