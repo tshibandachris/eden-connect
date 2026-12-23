@@ -20,6 +20,7 @@ let jwksUnavailable = false;
 let salesAgentRoleId;
 let analystRoleId;
 let companyAdminRoleId;
+let accountantRoleId;
 const suffix = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
 const ownerEmail = `owner-${suffix}@example.invalid`;
 const inviteeEmail = `member-${suffix}@example.invalid`;
@@ -125,13 +126,14 @@ async function setup() {
   console.log('integration: database pools ready');
   const roles = await adminPool.query(
     `SELECT code, id FROM public.roles WHERE tenant_id IS NULL AND code = ANY($1::text[])`,
-    [['sales_agent', 'analyst', 'company_admin']],
+    [['sales_agent', 'analyst', 'company_admin', 'accountant']],
   );
   const roleMap = new Map(roles.rows.map((row) => [row.code, row.id]));
   salesAgentRoleId = roleMap.get('sales_agent');
   analystRoleId = roleMap.get('analyst');
   companyAdminRoleId = roleMap.get('company_admin');
-  assert.ok(salesAgentRoleId && analystRoleId && companyAdminRoleId, 'system roles must exist');
+  accountantRoleId = roleMap.get('accountant');
+  assert.ok(salesAgentRoleId && analystRoleId && companyAdminRoleId && accountantRoleId, 'system roles must exist');
 
   console.log('integration: roles loaded');
   app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
@@ -283,6 +285,18 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   const managerCanList = await call('GET', `/v1/tenants/${tenantId}/members`, managerToken);
   assert.equal(managerCanList.status, 200, JSON.stringify(managerCanList.data));
 
+  const channelsRole = await adminPool.query(
+    `INSERT INTO public.roles (tenant_id, code, name, is_system)
+     VALUES ($1, $2, 'Channel Administrator', false) RETURNING id`,
+    [tenantId, `api_channels_admin_${suffix}`],
+  );
+  const channelsRoleId = channelsRole.rows[0].id;
+  await adminPool.query(
+    `INSERT INTO public.role_permissions (role_id, permission_code)
+     VALUES ($1, 'channels.manage')`,
+    [channelsRoleId],
+  );
+
   const ownerWithoutMfa = await tokenFor({
     sub: `owner-${suffix}`, email: ownerEmail, name: 'Owner', aal: 'aal1',
   });
@@ -299,6 +313,24 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
   );
   assert.equal(managerCannotPromote.status, 403);
 
+  // Un rôle sans tenant.manage/members.manage peut néanmoins conférer
+  // des permissions sensibles : chaque permission doit être détenue par l'acteur.
+  const managerCannotInviteAccountant = await call(
+    'POST', `/v1/tenants/${tenantId}/members/invitations`, managerToken,
+    { email: `accountant-invite-${suffix}@example.invalid`, roleId: accountantRoleId },
+  );
+  assert.equal(managerCannotInviteAccountant.status, 403);
+  const managerCannotInviteChannelAdmin = await call(
+    'POST', `/v1/tenants/${tenantId}/members/invitations`, managerToken,
+    { email: `channel-invite-${suffix}@example.invalid`, roleId: channelsRoleId },
+  );
+  assert.equal(managerCannotInviteChannelAdmin.status, 403);
+  const managerCannotPromoteAccountant = await call(
+    'PATCH', `/v1/tenants/${tenantId}/members/${memberId}/role`, managerToken,
+    { roleId: accountantRoleId },
+  );
+  assert.equal(managerCannotPromoteAccountant.status, 403);
+
   const lastAdminDowngrade = await call(
     'PATCH',
     `/v1/tenants/${tenantId}/members/${ownerMembershipId}/role`,
@@ -309,6 +341,25 @@ test('API HTTP: invitations, rôles, révocation, réactivation et isolation ten
 
   const selfRevoke = await call('DELETE', `/v1/tenants/${tenantId}/members/${ownerMembershipId}`, ownerToken);
   assert.equal(selfRevoke.status, 409);
+
+  // La réactivation doit aussi vérifier toutes les permissions du rôle conservé.
+  const assignAccountant = await call(
+    'PATCH', `/v1/tenants/${tenantId}/members/${memberId}/role`, ownerToken,
+    { roleId: accountantRoleId },
+  );
+  assert.equal(assignAccountant.status, 200, JSON.stringify(assignAccountant.data));
+  const disableAccountant = await call(
+    'DELETE', `/v1/tenants/${tenantId}/members/${memberId}`, ownerToken,
+  );
+  assert.equal(disableAccountant.status, 200, JSON.stringify(disableAccountant.data));
+  const managerCannotReactivateAccountant = await call(
+    'POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, managerToken,
+  );
+  assert.equal(managerCannotReactivateAccountant.status, 403);
+  const ownerReactivatesAccountant = await call(
+    'POST', `/v1/tenants/${tenantId}/members/${memberId}/reactivate`, ownerToken,
+  );
+  assert.equal(ownerReactivatesAccountant.status, 201, JSON.stringify(ownerReactivatesAccountant.data));
 
   const changed = await call(
     'PATCH',
