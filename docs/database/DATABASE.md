@@ -21,6 +21,7 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 - `0004_api_runtime_role.sql` : rôle de connexion `eden_api` sans héritage implicite ni bypass RLS.
 - `0005_list_my_tenants.sql` : fonction de lecture des seuls tenants actifs de l'identité synchronisée.
 - `0006_member_invitations.sql` : invitations à jeton hashé, acceptation atomique liée à l'e-mail OIDC vérifié, policies RLS et audit.
+- `0007_resend_invitation_delivery.sql` : suivi de livraison des invitations ; ajoute `delivery_status` (`pending`, `sent`, `failed`), `provider_message_id` et `email_sent_at`, avec la contrainte `tenant_invitations_delivery_consistency` qui impose la cohérence entre le statut et les métadonnées d'envoi.
 - Une base existante doit exécuter `0002` avec le propriétaire des objets historiques ou un administrateur DB ; vérifier les droits et sauvegarder avant application.
 
 ## Tables (migration 0001)
@@ -45,7 +46,11 @@ Source de vérité : `infrastructure/migrations/`. Ce document décrit les règl
 - Recherche plein texte des messages et détection de doublons avancée : Lots 3 et 4.
 - Quotas et consommation par tenant : tables de compteurs au Lot 7.
 
-
 ### Livraison des invitations (migration 0007)
 
-Les invitations conservent uniquement le hash SHA-256 du jeton. La migration 0007 ajoute le statut pending / sent / failed, l'identifiant du message Resend et l'horodatage d'envoi. Un échec d'envoi marque l'invitation failed et la révoque ; le jeton n'est jamais renvoyé par l'API.
+Les invitations conservent uniquement le hash SHA-256 du jeton. La migration ajoute :
+- `delivery_status`, non NULL, avec la valeur initiale `pending` et les valeurs autorisées `pending`, `sent` ou `failed` ;
+- `provider_message_id`, qui conserve l'identifiant du message retourné par le fournisseur d'e-mail ;
+- `email_sent_at`, qui conserve l'horodatage de l'envoi confirmé.
+
+La contrainte `tenant_invitations_delivery_consistency` exige que les invitations `sent` aient un identifiant fournisseur et un horodatage ; pour les états `pending` et `failed`, ces deux champs doivent être NULL. En cas d'échec d'envoi, l'application marque l'invitation `failed` et la révoque. Le jeton en clair n'est pas renvoyé par l'API et n'est pas stocké dans la base.
