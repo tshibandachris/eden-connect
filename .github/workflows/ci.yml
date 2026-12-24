@@ -87,6 +87,7 @@ jobs:
             -c "ALTER TABLE public.webhook_events OWNER TO eden_migrator" \
             -c "ALTER TABLE public.channels OWNER TO eden_migrator" \
             -c "ALTER FUNCTION app.resolve_channel(channel_provider,text) OWNER TO eden_migrator" \
+            -c "ALTER FUNCTION app.check_membership_role() OWNER TO eden_migrator" \
             -c "GRANT CREATE ON SCHEMA app TO eden_migrator" \
             -c "GRANT eden_app, eden_worker, eden_ingest TO eden_migrator WITH ADMIN OPTION"
           DATABASE_URL="$DATABASE_URL_UPGRADE" bash scripts/migrate.sh
