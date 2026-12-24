@@ -68,8 +68,11 @@ jobs:
           git show FETCH_HEAD:infrastructure/migrations/0001_init.sql > "$RUNNER_TEMP/0001_legacy.sql"
           # Simule une base existante ayant appliqué 0001 avant les correctifs.
           psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/0001_legacy.sql"
-          # Le schéma historique peut contenir des événements dont la signature était invalide.
+          # Reconstituer la colonne présente dans les toutes premières bases Lot 0.
+          # Le 0001 actuel est déjà durci ; on simule donc explicitement l'ancien schéma
+          # pour vérifier que 0002 purge les événements invalides puis supprime le marqueur.
           psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 \
+            -c "ALTER TABLE public.webhook_events ADD COLUMN signature_valid boolean NOT NULL DEFAULT true" \
             -c "INSERT INTO public.webhook_events (provider, external_event_id, signature_valid, payload) VALUES ('whatsapp','legacy-invalid',false,'{}')"
           # Reproduire le propriétaire non-superuser des objets historiques et ses memberships d'administration.
           psql "$DATABASE_URL_UPGRADE_ADMIN" -v ON_ERROR_STOP=1 \
