@@ -212,6 +212,28 @@ class DatabaseService {
     }
   }
 
+  /**
+   * Interdit d'agir sur un membre qui détient des permissions que l'acteur n'a pas
+   * (rétrogradation, désactivation). Complète requireCanAssignRole, qui ne contrôle que le rôle attribué.
+   */
+  async requireCanManageTarget(client: PoolClient, actorUserId: string, targetMembershipId: string): Promise<void> {
+    const result = await client.query<{ exceeds: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.permissions p
+        WHERE app.membership_has_permission($2::uuid, p.code)
+          AND NOT COALESCE(app.membership_has_permission(
+            (SELECT m.id FROM public.memberships m
+              WHERE m.tenant_id = app.current_tenant_id()
+                AND m.user_id = $1 AND m.status = 'active'),
+            p.code), false)
+      ) AS exceeds
+    `, [actorUserId, targetMembershipId]);
+    if (result.rows[0]?.exceeds === true) {
+      throw new ForbiddenException('You cannot manage a member who holds permissions you do not hold');
+    }
+  }
+
   async lockTenantMemberships(client: PoolClient, tenantId: string): Promise<void> {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [tenantId]);
   }
@@ -548,6 +570,7 @@ class MemberController {
     return this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
       await this.db.lockTenantMemberships(client, tenantId);
+      await this.db.requireCanManageTarget(client, userId, membershipId);
       const role = await client.query<{ id: string; code: string }>(`
         SELECT r.id, r.code
         FROM public.roles r
@@ -616,6 +639,7 @@ class MemberController {
       );
       if (self.rowCount) throw new ConflictException('You cannot revoke your own membership');
       await this.db.lockTenantMemberships(client, tenantId);
+      await this.db.requireCanManageTarget(client, userId, membershipId);
       await this.db.preventLastAdminRemoval(client, tenantId, membershipId);
       const result = await client.query(`
         UPDATE public.memberships SET status = 'disabled'
