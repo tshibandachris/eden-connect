@@ -1,11 +1,12 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Post, Patch, Delete, Req, Body, Param,
-  ServiceUnavailableException, UnauthorizedException, UseGuards,
+  BadRequestException, ConflictException, ForbiddenException, CanActivate, Controller, ExecutionContext, Get, HttpException, Injectable, Module, Post, Patch, Delete, Req, Body, Param,
+  ServiceUnavailableException, SetMetadata, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
+import { APP_GUARD, Reflector } from '@nestjs/core';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 import type { JWTPayload } from 'jose';
 import { Pool, PoolClient } from 'pg';
-import type { Request } from 'express';
+import type { Request, Response as ExpressResponse } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 
 interface AuthenticatedUser { sub: string; email: string; email_verified: true; aal: 'aal1' | 'aal2'; name?: string; }
@@ -13,6 +14,77 @@ type AuthRequest = Request & { user?: AuthenticatedUser };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Lit un entier positif dans l'environnement, sinon retourne la valeur par défaut. */
+function positiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/** Permissions dont la détention impose l'AAL2 (MFA), quel que soit le code du rôle. */
+const MFA_REQUIRED_PERMISSIONS = ['tenant.manage', 'members.manage', 'channels.manage', 'billing.manage'];
+
+const RATE_LIMIT_CLASS = 'eden:rate-limit-class';
+/** Marque une route « sensible » (création de tenant, invitations) : quota par IP plus strict. */
+const SensitiveRoute = () => SetMetadata(RATE_LIMIT_CLASS, 'sensitive');
+
+/**
+ * Limitation de débit par adresse IP, en mémoire (fenêtre fixe d'une minute), appliquée AVANT
+ * l'authentification pour protéger aussi la vérification JWT. Limite assumée : le compteur est
+ * propre à chaque instance et repart à zéro au redémarrage ; un stockage partagé (Redis) viendra
+ * avec le Lot 2. Derrière un proxy, définir TRUST_PROXY (nombre de sauts) pour lire la vraie IP.
+ */
+@Injectable()
+class RateLimitGuard implements CanActivate {
+  private readonly buckets = new Map<string, { count: number; resetAt: number }>();
+  private readonly generalLimit = positiveIntEnv('RATE_LIMIT_GENERAL_PER_MINUTE', 600);
+  private readonly sensitiveLimit = positiveIntEnv('RATE_LIMIT_SENSITIVE_PER_MINUTE', 60);
+  private readonly maxKeys = positiveIntEnv('RATE_LIMIT_MAX_KEYS', 50_000);
+  private readonly windowMs = 60_000;
+
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const http = context.switchToHttp();
+    const req = http.getRequest<Request>();
+    const res = http.getResponse<ExpressResponse>();
+    const klass = this.reflector.getAllAndOverride<string | undefined>(RATE_LIMIT_CLASS, [context.getHandler(), context.getClass()]) ?? 'general';
+    const limit = klass === 'sensitive' ? this.sensitiveLimit : this.generalLimit;
+    const now = Date.now();
+    const key = `${klass}:${req.ip ?? 'unknown'}`;
+    let bucket = this.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      this.makeRoom(now);
+      bucket = { count: 0, resetAt: now + this.windowMs };
+      this.buckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    const resetSeconds = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('RateLimit-Limit', String(limit));
+    res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - bucket.count)));
+    res.setHeader('RateLimit-Reset', String(resetSeconds));
+    if (bucket.count > limit) {
+      res.setHeader('Retry-After', String(resetSeconds));
+      throw new HttpException({ statusCode: 429, message: 'Too many requests' }, 429);
+    }
+    return true;
+  }
+
+  /** Borne la mémoire : purge les fenêtres expirées, puis les plus anciennes si nécessaire. */
+  private makeRoom(now: number): void {
+    if (this.buckets.size < this.maxKeys) return;
+    for (const [key, bucket] of this.buckets) if (bucket.resetAt <= now) this.buckets.delete(key);
+    if (this.buckets.size < this.maxKeys) return;
+    let toDrop = Math.ceil(this.maxKeys / 10);
+    for (const key of this.buckets.keys()) {
+      if (toDrop-- <= 0) break;
+      this.buckets.delete(key);
+    }
+  }
+}
+
 
 @Injectable()
 class JwtGuard implements CanActivate {
@@ -121,16 +193,21 @@ class DatabaseService {
   ): Promise<T> {
     return this.withIdentity(user, async (client, id) => {
       await client.query('SELECT app.set_tenant_context($1)', [tenantId]);
-      const membership = await client.query<{ role_code: string }>(`
-        SELECT r.code AS role_code
+      const membership = await client.query<{ role_code: string; mfa_required: boolean }>(`
+        SELECT r.code AS role_code,
+               EXISTS (
+                 SELECT 1 FROM unnest($1::text[]) AS sensitive(code)
+                 WHERE app.membership_has_permission(m.id, sensitive.code)
+               ) AS mfa_required
         FROM public.memberships m
         JOIN public.roles r ON r.id = m.role_id
         WHERE m.tenant_id = app.current_tenant_id()
           AND m.user_id = app.current_user_id()
           AND m.status = 'active'
-      `);
-      if (membership.rows[0]?.role_code === 'company_admin' && user.aal !== 'aal2') {
-        throw new ForbiddenException('MFA (AAL2) is required for company administrators');
+      `, [MFA_REQUIRED_PERMISSIONS]);
+      const row = membership.rows[0];
+      if (row && (row.role_code === 'company_admin' || row.mfa_required) && user.aal !== 'aal2') {
+        throw new ForbiddenException('MFA (AAL2) is required for members holding administrative permissions');
       }
       return work(client, id);
     });
@@ -333,6 +410,7 @@ class TenantController {
   }
 
   @Post()
+  @SensitiveRoute()
   create(@Req() req: AuthRequest, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid tenant payload');
@@ -344,6 +422,16 @@ class TenantController {
         !/^[a-z0-9]([a-z0-9-]{1,46}[a-z0-9])?$/.test(slug) ||
         (currency !== 'USD' && currency !== 'CDF')) throw new BadRequestException('Invalid tenant fields');
     return this.db.withIdentity(req.user, async (client) => {
+      const maxTenants = positiveIntEnv('MAX_ADMIN_TENANTS_PER_USER', 10);
+      const owned = await client.query<{ n: string }>(`
+        SELECT count(*)::text AS n
+        FROM app.list_my_tenants() t
+        WHERE t.membership_status = 'active'
+          AND t.role_id = (SELECT r.id FROM public.roles r WHERE r.code = 'company_admin' AND r.tenant_id IS NULL)
+      `);
+      if (Number(owned.rows[0]?.n ?? 0) >= maxTenants) {
+        throw new HttpException({ statusCode: 429, message: 'Tenant limit reached for this account' }, 429);
+      }
       const result = await client.query<{ tenant_id: string; membership_id: string }>(
         'SELECT tenant_id, membership_id FROM app.create_tenant_for_current_user($1, $2, $3)',
         [name, slug, currency],
@@ -435,6 +523,7 @@ class MemberController {
   }
 
   @Post('invitations')
+  @SensitiveRoute()
   async invite(@Req() req: AuthRequest, @Param('tenantId') tenantId: string, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
     if (!UUID_RE.test(tenantId)) throw new BadRequestException('Invalid tenant ID');
@@ -449,6 +538,14 @@ class MemberController {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest();
     const invitation = await this.db.withTenant(req.user, tenantId, async (client, userId) => {
       await this.db.requirePermission(client, userId, 'members.manage');
+      const hourlyQuota = positiveIntEnv('INVITATIONS_PER_TENANT_PER_HOUR', 50);
+      const recent = await client.query<{ n: string }>(`
+        SELECT count(*)::text AS n FROM public.tenant_invitations
+        WHERE tenant_id = app.current_tenant_id() AND created_at > now() - interval '1 hour'
+      `);
+      if (Number(recent.rows[0]?.n ?? 0) >= hourlyQuota) {
+        throw new HttpException({ statusCode: 429, message: 'Invitation quota exceeded for this tenant; retry later' }, 429);
+      }
       const role = await client.query<{ id: string }>(`
         SELECT r.id
         FROM public.roles r
@@ -662,6 +759,7 @@ class InvitationAcceptanceController {
   constructor(private readonly db: DatabaseService) {}
 
   @Post('accept')
+  @SensitiveRoute()
   accept(@Req() req: AuthRequest, @Body() body: unknown) {
     if (!req.user) throw new UnauthorizedException();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Invalid invitation payload');
@@ -684,6 +782,6 @@ class InvitationAcceptanceController {
 
 @Module({
   controllers: [AuthController, TenantController, MemberController, InvitationAcceptanceController],
-  providers: [DatabaseService, JwtGuard, ResendEmailService],
+  providers: [DatabaseService, JwtGuard, ResendEmailService, { provide: APP_GUARD, useClass: RateLimitGuard }],
 })
 export class AppModule {}
